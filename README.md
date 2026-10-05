@@ -262,20 +262,44 @@ python capture.py
 
 ## Modo radio (GNU Radio + SDR)
 
-> Para el enlace **blade→blade a 2.45 GHz entre dos computadoras**, instala y
-> arranca siguiendo
-> **[`README_RADIO_B2B.md`](README_RADIO_B2B.md)** (guía copia-y-pega por computadora).
+> Para el enlace **por RF a 2.45 GHz entre dos computadoras** (BladeRF y/o HackRF),
+> instala y arranca siguiendo
+> **[`README_RADIO.md`](README_RADIO.md)** (guía copia-y-pega por computadora).
+> Referencia de los flowgraphs: [`radio/flowgraphs/README_FLOWGRAPHS.md`](radio/flowgraphs/README_FLOWGRAPHS.md).
 
 Alterna transporte con `TRANSPORT = "radio"` en `config.py` (por defecto `"udp"`):
 
 pip install -r requirements-radio.txt   # solo pyzmq
 
+Elige el radio de cada extremo con `TX_MODE` / `RX_MODE` en `config.py` (o con las
+variables de entorno `RADIO_TX_MODE` / `RADIO_RX_MODE`):
+
+| TX ↓ / RX → | `blade` | `hackrf` |
+|-------------|---------|----------|
+| **`blade`** | soportado | soportado |
+| **`hackrf`**| soportado | **no soportado** |
+
+Cuatro flowgraphs, uno por modo y dirección, con el mismo grafo DSP:
+`tx_bladerf.grc` (`bladeRF_sink`), `rx_bladerf.grc` (`bladeRF_source`),
+`tx_hackrf.grc` (`osmosdr_sink`), `rx_hackrf.grc` (`osmosdr_source`).
+
 - TX: `python capture.py` → `ZMQPduTransport` publica el datagrama de 24 B + payload
   (≤ 1200 B) como PDU vía `pmt.serialize_str` en `tcp://127.0.0.1:5555`
-  (PUSH bind; el flowgraph `tx_bladerf.grc` conecta con `ZMQ PULL Message Source`).
-- RX: flowgraph `rx_hackrf.grc` (HackRF) publica en `tcp://127.0.0.1:5556`
+  (PUSH bind; el flowgraph TX conecta con `ZMQ PULL Message Source`).
+- RX: el flowgraph RX publica en `tcp://127.0.0.1:5556`
   (`ZMQ PUSH Message Sink`, bind); `python radio/reciever_radio.py` conecta (PULL),
   decodifica el PDU y reensambla con el mismo `Reassembler` del receptor UDP.
+
+### Arranque
+
+`radio/run_radio.py` sincroniza los `.grc` con `config.RADIO_PARAMS`, compila con
+`grcc` si hace falta y ejecuta el flowgraph:
+
+```bash
+python radio/run_radio.py --check              # diagnóstico, no toca hardware
+python radio/run_radio.py --tx                 # estación A
+python radio/run_radio.py --rx                 # estación B
+```
 
 ### Punto B: Conectar HackRF a WSL
 Pasa el control de la tarjeta USB desde Windows hacia Linux. Dentro de
@@ -287,10 +311,10 @@ usbipd attach --wsl --busid <BUS-ID>
 ```
 
 En la terminal 1:
-Compila y ejecuta el receptor de GNU Radio usando el ejecutable de Python del sistema operativo
+Arranca el flowgraph de recepción (sincroniza, compila y ejecuta):
 ```text
-grcc -o radio/flowgraphs/ radio/flowgraphs/rx_hackrf.grc
-/usr/bin/python3 radio/flowgraphs/rx_hackrf.py
+conda activate radio
+RADIO_RX_MODE=hackrf python radio/run_radio.py --rx
 ```
 
 En la terminal 2:
@@ -303,10 +327,10 @@ python radio/reciever_radio.py
 ### Punto A: Iniciar Captura de video
 
 Terminal 1:
-Compila y lanza la transmisión en la bladeRF 2.0:
+Arranca el flowgraph de transmisión:
 ```text
-grcc -o radio/flowgraphs/ radio/flowgraphs/tx_bladerf.grc
-python radio/flowgraphs/tx_bladerf.py
+conda activate radio
+RADIO_TX_MODE=blade python radio/run_radio.py --tx
 ```
 
 Terminal 2:

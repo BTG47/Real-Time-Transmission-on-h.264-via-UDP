@@ -2,7 +2,7 @@
 %% Scope: one representative NALUPacket (seq=1, id=1, count=1, payload 01 02 03) under TRANSPORT="radio".
 %% Marker: CURRENT state. Audience: maintainers of 04_TX_FLOW.md. Date: 2026-09-22.
 %% Evidence: Python stages VERIFIED (test_zmq_pdu_transport, test_datagram, test_zmq_loopback);
-%% flowgraph blocks VERIFIED as XML; RF output UNPROVEN (README_FLOWGRAPHS.md:72-81) — dashed note.
+%% flowgraph blocks VERIFIED as XML; RF output UNPROVEN (README_FLOWGRAPHS.md:176-195) — dashed note.
 
 sequenceDiagram
     autonumber
@@ -49,4 +49,4 @@ sequenceDiagram
     ZP->>GR: ZMQ message = 37B serialized PMT PDU (flowgraph PULL connect 5555) [tx_bladerf.grc:55-81]
     GR->>GR: PDU to Tagged Stream (byte, packet_len) → GMSK Mod sps=8 [tx_bladerf.grc:82-123]
     GR-->>RF: GMSK IQ samples, 20 Msps, 2.45 GHz [tx_bladerf.grc:124-142]
-    Note over GR,RF: RF over the air is UNPROVEN — manual checklist only [README_FLOWGRAPHS.md:72-81]
+    Note over GR,RF: RF over the air is UNPROVEN — manual checklist only [README_FLOWGRAPHS.md:176-195]

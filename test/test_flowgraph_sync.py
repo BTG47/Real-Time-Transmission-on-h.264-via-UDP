@@ -1,0 +1,208 @@
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import config
+from radio import grc_sync, radio_modes
+
+
+class GrcSyncTestCase(unittest.TestCase):
+    """Cada test trabaja sobre una copia del .grc real en un directorio temporal."""
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        self.tmpdir = Path(self._tmpdir.name)
+
+    def copy_grc(self, mode, direction):
+        source = radio_modes.flowgraph_path(mode, direction)
+        target = self.tmpdir / source.name
+        shutil.copy(source, target)
+        return target
+
+
+class TestFormatValue(GrcSyncTestCase):
+    def test_enteros_y_booleanos(self):
+        self.assertEqual(grc_sync.format_value(40), "40")
+        self.assertEqual(grc_sync.format_value(True), "True")
+        self.assertEqual(grc_sync.format_value(False), "False")
+
+    def test_notacion_cientifica_estable(self):
+        self.assertEqual(grc_sync.format_value(20e6), "20e6")
+        self.assertEqual(grc_sync.format_value(2.45e9), "2.45e9")
+        self.assertEqual(grc_sync.format_value(1e6), "1e6")
+        self.assertEqual(grc_sync.format_value(0.0), "0")
+
+    def test_no_parte_un_entero_por_punto_flotante(self):
+        # El .grc ya dice "40": reescribirlo como "40.0" sería ruido en el diff.
+        self.assertEqual(grc_sync.format_value(40.0), "40")
+
+
+class TestFormatValueRoundTrip(GrcSyncTestCase):
+    def test_valores_de_config_sobrevivan_el_ida_y_vuelta(self):
+        for mode in radio_modes.MODES:
+            for key, value in config.RADIO_PARAMS[mode].items():
+                with self.subTest(mode=mode, key=key):
+                    self.assertEqual(float(grc_sync.format_value(value)), float(value))
+
+
+class TestReadParams(GrcSyncTestCase):
+    def test_lee_bloque_radio_por_id(self):
+        for mode in radio_modes.MODES:
+            for direction in radio_modes.DIRECTIONS:
+                with self.subTest(mode=mode, direction=direction):
+                    path = self.copy_grc(mode, direction)
+                    block_id = grc_sync.radio_block_id(path, mode, direction)
+                    params = grc_sync.read_params(path, block_id)
+                    expected = radio_modes.grc_params(mode, direction)
+                    for key, value in expected.items():
+                        self.assertIn(key, params)
+                        self.assertEqual(float(params[key]), float(value))
+
+    def test_lee_sps_del_bloque_gmsk(self):
+        path = self.copy_grc("blade", "rx")
+        params = grc_sync.read_params(path, grc_sync.gmsk_block_id(path, "rx"))
+        self.assertEqual(float(params["samples_per_symbol"]), 8.0)
+
+    def test_bloque_inexistente_falla_con_mensaje(self):
+        path = self.copy_grc("blade", "tx")
+        with self.assertRaises(ValueError) as ctx:
+            grc_sync.read_params(path, "no_existe")
+        self.assertIn("no_existe", str(ctx.exception))
+
+
+class TestNeedsSync(GrcSyncTestCase):
+    def test_los_cuatro_flowgraphs_ya_estan_alineados(self):
+        # Guarda contra regresión: si alguien edita un .grc a mano y lo deja fuera
+        # de sync con config.py, este test lo denuncia.
+        for mode in radio_modes.MODES:
+            for direction in radio_modes.DIRECTIONS:
+                with self.subTest(mode=mode, direction=direction):
+                    path = radio_modes.flowgraph_path(mode, direction)
+                    self.assertFalse(
+                        grc_sync.needs_sync(path, mode, direction),
+                        f"{path.name} no coincide con RADIO_PARAMS[{mode!r}]",
+                    )
+
+    def test_detecta_sample_rate_editada_a_mano(self):
+        path = self.copy_grc("hackrf", "rx")
+        text = path.read_text().replace("<value>20e6</value>", "<value>10e6</value>")
+        path.write_text(text)
+        self.assertTrue(grc_sync.needs_sync(path, "hackrf", "rx"))
+
+    def test_no_reporta_sync_si_ya_esta_alineado(self):
+        path = self.copy_grc("blade", "tx")
+        self.assertFalse(grc_sync.needs_sync(path, "blade", "tx"))
+
+
+class TestSyncFlowgraph(GrcSyncTestCase):
+    def test_sincroniza_parametros_de_rf(self):
+        path = self.copy_grc("hackrf", "rx")
+        params = dict(config.RADIO_PARAMS["hackrf"], freq=2.4e9, gain=25)
+        self.assertTrue(grc_sync.sync_flowgraph(path, "hackrf", "rx", params=params))
+
+        block_id = grc_sync.radio_block_id(path, "hackrf", "rx")
+        written = grc_sync.read_params(path, block_id)
+        self.assertEqual(float(written["freq0"]), 2.4e9)
+        self.assertEqual(float(written["gain0"]), 25.0)
+        # Lo que no se tocó sigue igual.
+        self.assertEqual(float(written["bw0"]), 20e6)
+
+    def test_recalcula_sps_si_cambia_la_tasa_de_muestreo(self):
+        path = self.copy_grc("hackrf", "tx")
+        params = dict(config.RADIO_PARAMS["hackrf"], sample_rate=10e6)
+        self.assertTrue(grc_sync.sync_flowgraph(path, "hackrf", "tx", params=params))
+
+        gmsk = grc_sync.read_params(path, grc_sync.gmsk_block_id(path, "tx"))
+        self.assertEqual(float(gmsk["samples_per_symbol"]), 4.0)
+
+    def test_es_idempotente(self):
+        path = self.copy_grc("blade", "rx")
+        params = dict(config.RADIO_PARAMS["blade"], freq=2.4e9)
+        self.assertTrue(grc_sync.sync_flowgraph(path, "blade", "rx", params=params))
+        first = path.read_text()
+        self.assertFalse(grc_sync.sync_flowgraph(path, "blade", "rx", params=params))
+        self.assertEqual(path.read_text(), first)
+
+    def test_no_reescribe_si_no_cambia_nada(self):
+        path = self.copy_grc("blade", "tx")
+        before = path.read_text()
+        self.assertFalse(grc_sync.sync_flowgraph(path, "blade", "tx"))
+        self.assertEqual(path.read_text(), before)
+
+    def test_no_duplica_parametros(self):
+        path = self.copy_grc("blade", "rx")
+        params = dict(config.RADIO_PARAMS["blade"], freq=2.4e9)
+        grc_sync.sync_flowgraph(path, "blade", "rx", params=params)
+        grc_sync.sync_flowgraph(path, "blade", "rx", params=params)
+        radio_block_id = grc_sync.radio_block_id(path, "blade", "rx")
+        keys = grc_sync.block_keys(path, radio_block_id)
+        self.assertEqual(len(keys), len(set(keys)), "quedaron parámetros duplicados")
+
+    def test_conserva_el_resto_del_archivo(self):
+        path = self.copy_grc("blade", "rx")
+        before = path.read_text()
+        params = dict(config.RADIO_PARAMS["blade"], gain=55)
+        grc_sync.sync_flowgraph(path, "blade", "rx", params=params)
+        after = path.read_text()
+        # Solo cambia la línea del parámetro tocado.
+        self.assertEqual(len(before.splitlines()), len(after.splitlines()))
+        diff = [b for b, a in zip(before.splitlines(), after.splitlines()) if b != a]
+        self.assertEqual(len(diff), 1, f"cambió más de un parámetro: {diff}")
+
+    def test_sincroniza_todos_los_modos_y_direcciones(self):
+        for mode in radio_modes.MODES:
+            for direction in radio_modes.DIRECTIONS:
+                with self.subTest(mode=mode, direction=direction):
+                    path = self.copy_grc(mode, direction)
+                    params = dict(config.RADIO_PARAMS[mode], freq=2.46e9)
+                    self.assertTrue(grc_sync.needs_sync(path, mode, direction, params=params))
+                    self.assertTrue(grc_sync.sync_flowgraph(
+                        path, mode, direction, params=params))
+                    self.assertFalse(grc_sync.needs_sync(path, mode, direction, params=params))
+                    block = grc_sync.read_params(
+                        path, grc_sync.radio_block_id(path, mode, direction))
+                    key = radio_modes.param_name(mode, direction, "freq")
+                    self.assertEqual(float(block[key]), 2.46e9)
+
+    def test_no_reescribe_un_valor_equivalente_con_otro_formato(self):
+        # "2.0e7" y "20e6" son el mismo número: el .grc debe quedarse como está.
+        path = self.copy_grc("hackrf", "tx")
+        text = path.read_text().replace("<value>20e6</value>", "<value>2.0e7</value>")
+        path.write_text(text)
+        self.assertFalse(grc_sync.sync_flowgraph(path, "hackrf", "tx"))
+        self.assertIn("<value>2.0e7</value>", path.read_text())
+
+    def test_ignora_params_solo_rx_en_tx(self):
+        path = self.copy_grc("blade", "tx")
+        params = dict(config.RADIO_PARAMS["blade"])
+        self.assertFalse(grc_sync.sync_flowgraph(path, "blade", "tx", params=params))
+        # dc_offset_mode / iq_balance_mode no existen en el sink de TX: se ignoran.
+        self.assertNotIn("dc_offset_mode0", grc_sync.block_keys(
+            path, grc_sync.radio_block_id(path, "blade", "tx")))
+
+
+class TestSpsConsistencia(GrcSyncTestCase):
+    def test_sps_invalido_falla_antes_de_tocar_el_archivo(self):
+        path = self.copy_grc("blade", "rx")
+        before = path.read_text()
+        with self.assertRaises(ValueError):
+            grc_sync.sync_flowgraph(path, "blade", "rx",
+                                    params=dict(config.RADIO_PARAMS["blade"],
+                                                sample_rate=3e6))
+        self.assertEqual(path.read_text(), before)
+
+    def test_todos_los_modos_terminan_con_sps_entero(self):
+        for mode in radio_modes.MODES:
+            for direction in radio_modes.DIRECTIONS:
+                with self.subTest(mode=mode, direction=direction):
+                    path = self.copy_grc(mode, direction)
+                    gmsk = grc_sync.read_params(path, grc_sync.gmsk_block_id(path, direction))
+                    expected = radio_modes.sps_for(mode)
+                    self.assertEqual(float(gmsk["samples_per_symbol"]), float(expected))
+
+
+if __name__ == "__main__":
+    unittest.main()

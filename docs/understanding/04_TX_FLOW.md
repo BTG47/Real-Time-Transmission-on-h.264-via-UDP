@@ -20,7 +20,7 @@ INPUT: process start (module import of `capture.py`)
 PROCESS: `transport = get_transport()` selects the transport from `config.TRANSPORT` (`capture.py:20`); `Paketizer()` and `PacketScheduler()` instances are created (`capture.py:21-22`); `FfmpegVideoSource()` and `SenderMetrics()` start inside `try` (`capture.py:26-28`).
 OUTPUT: one live transport (here `ZMQPduTransport`, PUSH bound to `tcp://127.0.0.1:5555`), one packetizer with `packet_sequence=0, nalu_id=0`, one scheduler with four empty deques, one ffmpeg child process. `VERIFIED` `capture.py:20-28`, `transport/transport_factory.py:3-13`, `radio/zmq_pdu_transport.py:18-23`.
 
-Startup order outside this file (reference procedure): Python RX → RX flowgraph (bind 5556) → TX flowgraph (connect 5555) → `capture.py` (`radio/flowgraphs/README_FLOWGRAPHS.md:54-57`). `INFERRED` as the intended order; actually running it on hardware is `UNPROVEN` (`README_FLOWGRAPHS.md:72-81`).
+Startup order outside this file (reference procedure): Python RX → RX flowgraph (bind 5556) → TX flowgraph (connect 5555) → `capture.py` (`radio/flowgraphs/README_FLOWGRAPHS.md:155-162`). `INFERRED` as the intended order; actually running it on hardware is `UNPROVEN` (`README_FLOWGRAPHS.md:176-195`).
 
 ## Stage 1 — ffmpeg video source
 
@@ -126,7 +126,7 @@ OUTPUT: 37-byte frame `VERIFIED` (frame == `encode_u8vector_pdu(build_datagram(p
                      length field 0x0000001b = 27 = len(datagram)
 ```
 
-Field semantics `VERIFIED` from `_parse`: `07`=PST_PAIR, `06`=PST_NULL (car = nil metadata), `0A`=uniform vector, `00`=u8 subtype, u32-BE length, `01`=npad, `00`=pad byte, then the datagram bytes (`pmt_codec.py:3-5`, `:50-59`). Note: the car is **nil**, not a dict object — the flowgraph README describes the wire as `cons(dict, u8vector)` (`README_FLOWGRAPHS.md:61-70`); code wins: the emitted car is `PST_NULL`. Whether GNU Radio accepts this exact frame is `UNPROVEN` (manual checklist only, `README_FLOWGRAPHS.md:72-81`).
+Field semantics `VERIFIED` from `_parse`: `07`=PST_PAIR, `06`=PST_NULL (car = nil metadata), `0A`=uniform vector, `00`=u8 subtype, u32-BE length, `01`=npad, `00`=pad byte, then the datagram bytes (`pmt_codec.py:3-5`, `:50-59`). Note: the car is **nil**, not a dict object — the flowgraph README describes the wire as `cons(dict, u8vector)` (`README_FLOWGRAPHS.md:163-175`); code wins: the emitted car is `PST_NULL`. Whether GNU Radio accepts this exact frame is `UNPROVEN` (manual checklist only, `README_FLOWGRAPHS.md:176-195`).
 
 ## Stage 9 — ZMQ PUSH behavior (`ZMQPduTransport`)
 
@@ -146,7 +146,7 @@ PROCESS (reference artifact, XML only — no generated Python checked in):
 4. `bladerf_sink`, `sample_rate=20e6`, `center_freq=2.45e9`, `gain=40` (`:124-142`).
 Connections `out→in`, `0→0`, `0→0` (`:143-160`).
 OUTPUT: GMSK IQ samples to the BladeRF. The flowgraph treats the datagram **opaquely** — it never parses `VideoHeader`.
-Evidence status: block graph and parameters `VERIFIED` as XML content (only XML well-formedness is tested, `test/test_flowgraphs.py:6-10`); modulating/transmitting/receiving correctly is `UNPROVEN` — hardware checklist at `radio/flowgraphs/README_FLOWGRAPHS.md:72-81`.
+Evidence status: block graph and parameters `VERIFIED` by `test/test_flowgraphs.py` (XML well-formedness, block presence, param values against `config.RADIO_PARAMS`, ZMQ roles, identical DSP chain across the four modes; the flowgraph compiles with `grcc` 3.10.12.0); modulating/transmitting/receiving correctly is `UNPROVEN` — hardware checklist at `radio/flowgraphs/README_FLOWGRAPHS.md:176-195`.
 
 ---
 
@@ -157,7 +157,7 @@ Abbreviations: caller/deps cite `file:line`. Q12 delta is vs. the pre-GNU-Radio 
 ### M1 — `capture.py` entry + loop
 1. **Why:** orchestrate capture → packetize → schedule → send.
 2. **Problem:** glue camera bytes to a `Transport`.
-3. **Who calls it:** process entry (`python capture.py`), `README_FLOWGRAPHS.md:57`.
+3. **Who calls it:** process entry (`python capture.py`), `README_FLOWGRAPHS.md:161`.
 4. **Calls:** `get_transport` (`:20`), `FfmpegVideoSource` (`:27`), `nalu_type/nalu_type_name` (`:36-37`), `obtain_classification_nalu` (`:38`), `Paketizer.packetize` (`:45`), `PacketScheduler.enqueue/dequeue/has_packets` (`:47-49`), `transport.send_packet` (`:54`), `SenderMetrics.record` (`:56`).
 5. **Receives:** nothing (script); ffmpeg supplies chunks.
 6. **Returns:** nothing; on `KeyboardInterrupt` prints metrics summary (`:59-62`).
@@ -283,16 +283,16 @@ Abbreviations: caller/deps cite `file:line`. Q12 delta is vs. the pre-GNU-Radio 
 ### M10 — `tx_bladerf.grc` (GNU Radio TX entry)
 1. **Why:** turn PDU bytes into RF with an SDR.
 2. **Problem:** ZMQ PDU → tagged stream → GMSK → BladeRF.
-3. **Who calls it:** GRC/grcc (`run_command {python} -u {filename}`, `tx_bladerf.grc:43-44`); started per `README_FLOWGRAPHS.md:56`.
+3. **Who calls it:** GRC/grcc (`run_command {python} -u {filename}`, `tx_bladerf.grc:43-44`); started per `README_FLOWGRAPHS.md:159`.
 4. **Calls:** GNU Radio blocks (`zeromq_pull_msg_source` `:55-81`, `blks2_pdu_to_tagged_stream` `:82-96`, `digital_gmsk_mod` `:97-123`, `bladerf_sink` `:124-142`).
 5. **Receives:** serialized PMT PDU messages on 5555 (connect mode).
 6. **Returns:** n/a (signal out); `gr-bladeRF` sink consumes samples.
 7. **State:** block parameters as in the XML (sps=8, 20 Msps, 2.45 GHz, gain 40).
-8. **Assumptions:** gr-zeromq + gr-bladeRF installed (`README_FLOWGRAPHS.md:43-47`); `packet_len` tag from the PDU block (`:93-94`).
+8. **Assumptions:** gr-zeromq + gr-bladeRF installed (`README_FLOWGRAPHS.md:143-154`); `packet_len` tag from the PDU block (`:93-94`).
 9. **Fails:** missing blocks ⇒ grcc load errors; runtime/RF failures unknown.
 10. **Example:** 37-byte frame → PDU → 37-byte tagged stream → GMSK (`UNPROVEN` past the message port).
 11. **E2E:** first RF-side stage of TX.
-12. **Delta:** entirely new (baseline had no GNU Radio). Structure `VERIFIED` as XML (only well-formedness tested, `test_flowgraphs.py:6-10`); behavior `UNPROVEN` (`README_FLOWGRAPHS.md:72-81`).
+12. **Delta:** entirely new (baseline had no GNU Radio). Structure and params `VERIFIED` (`test_flowgraphs.py`, parameterized over four flowgraphs since 2026-10-05; also compiles with grcc 3.10.12.0); behavior `UNPROVEN` (`README_FLOWGRAPHS.md:176-195`).
 
 ---
 

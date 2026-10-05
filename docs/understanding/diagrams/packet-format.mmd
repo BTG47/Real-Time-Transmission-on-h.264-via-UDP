@@ -2,7 +2,7 @@
 %% Scope: TRANSPORT="radio". Companion to docs/understanding/06_PACKET_AND_PDU_FORMAT.md. Date: 2026-09-22.
 %% Marker: CURRENT state. Evidence: field layout VERIFIED (video_header.py:15-30, test_datagram.py:13-17);
 %% PMT wrap VERIFIED (pmt_codec.py:13-15, test_pmt_codec.py); ZMQ=one frame per send VERIFIED (zmq_pdu_transport.py:28);
-%% GNU Radio consumption UNPROVEN (README_FLOWGRAPHS.md:72-81) — dashed.
+%% GNU Radio consumption UNPROVEN (README_FLOWGRAPHS.md:176-195) — dashed.
 
 flowchart LR
     subgraph SRC["VideoHeader — 24 B, struct !IIHHBBQH (network byte order) VERIFIED"]

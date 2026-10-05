@@ -47,10 +47,10 @@ Three things the audience should remember:
 
 ### Slides 8–9 — PMT bytes & tests
 - **S8 "The PMT PDU":** the byte layout. Must-say: prefix = `07 06 0a 00 <u32 BE len> 01 00`; **car is nil (`PST_NULL 06`), not a dict** — code wins over the README's `cons(dict,u8vector)` wording (`pmt_codec.py:13-15`); len field counts only the datagram.
-- **S9 "Verification":** Visual: `module-dependencies.mmd` optional. Must-say: `python3 -m unittest discover -s test -p "test_*.py"` → **42 tests OK, exit 0**; no GNU Radio, no hardware; pyzmq optional (tolerant imports `zmq_pdu_transport.py:1-4`); real loopback `inproc://` (`test_zmq_loopback_integration.py`); plan-vs-code diff in `09`.
+- **S9 "Verification":** Visual: `module-dependencies.mmd` optional. Must-say: `python -m unittest discover -s test` → **42 tests OK** at the time, **159 OK** after the radio-mode work; no GNU Radio import and no hardware inside the tests; pyzmq optional (tolerant imports `zmq_pdu_transport.py:1-4`); real loopback `inproc://` (`test_zmq_loopback_integration.py`); plan-vs-code diff in `09`.
 
 ### Slide 10 — Status & honest limits
-- **S10 "What's proven / what isn't":** Proven: header/ceiling/PMT/endpoints/roles, factory, assembly rules, 42 tests. `UNPROVEN`: GNU Radio accepting our exact bytes, GMSK over the air, BladeRF/HackRF behavior — manual checklist `README_FLOWGRAPHS.md:72-81`. Must-say: code wins; `PLAN_RADIO_ZMQ.md` is the intent, not the truth.
+- **S10 "What's proven / what isn't":** Proven: header/ceiling/PMT/endpoints/roles, factory, assembly rules, the test suite itself (42 then, 159 now, including flowgraph structure/params for four modes). `UNPROVEN`: GNU Radio accepting our exact bytes, GMSK over the air, BladeRF/HackRF behavior — manual checklist `README_FLOWGRAPHS.md:176-195`. Must-say: code wins; `PLAN_RADIO_ZMQ.md` is the intent, not the truth.
 
 ---
 
@@ -78,8 +78,8 @@ Render Mermaid (e.g. `npx @mermaid-js/mermaid-cli -i file.mmd -o out.png` or Git
 5. PDU frame: `07 06 0a 00 <len> 01 00` + datagram; car = nil (`PST_NULL`), length counts only the datagram (`pmt_codec.py:13-15`, `test_pmt_codec.py:5-12`).
 6. Example: 3-B payload → 27-B datagram → 37-B frame (`test_zmq_pdu_transport.py:38-43`).
 7. TX topology: Python **PUSH bind** 5555 (`config_radio.py:1,3`, `zmq_pdu_transport.py:18-23`); flowgraph **PULL connect** (`tx_bladerf.grc:70-72`).
-8. RX topology: flowgraph **PUSH bind** 5556 (`rx_hackrf.grc:154-157`, `config_radio.py:2,4`); Python **PULL connect** (`zmq_pdu_receiver.py:21-27`).
-9. Suite: 42 tests OK, exit 0, Python 3.13.13 / pyzmq 27.2.0 (full log `/tmp/opencode/testrun.txt`).
+8. RX topology: flowgraph **PUSH bind** 5556 (`rx_hackrf.grc:186-204`, `config_radio.py:2,4`); Python **PULL connect** (`zmq_pdu_receiver.py:21-27`).
+9. Suite: 42 tests OK, exit 0, Python 3.13.13 / pyzmq 27.2.0 (full log `/tmp/opencode/testrun.txt`); 159 tests OK after the radio-mode work on Python 3.14.7.
 10. Real loopback over `inproc://` on the branch: `test_zmq_loopback_integration.py:19-32` (TX→RX, payload recovered).
 
 ## 6. Avoid saying (or say with a caveat)
@@ -87,13 +87,13 @@ Render Mermaid (e.g. `npx @mermaid-js/mermaid-cli -i file.mmd -o out.png` or Git
 - ❌ "The signal was transmitted and received at 20 Msps / 2.45 GHz." → RF is **`UNPROVEN`**; only the Python/ZMQ half is tested.
 - ❌ "The wire is `cons(dict, u8vector)`" → the emitted car is **nil** (`06`), not a dict (`09`). Say: same PDU *shape*, nil metadata.
 - ❌ "The branch is `19d88c8..1abeb05`" → correct range is `e1fead5..1abeb05` (14 commits; `19d88c8` is the first integration commit).
-- ❌ "GNU Radio 3.10 has been validated here." → GNU Radio is **not installed** in this environment; flowgraphs are reference XML, only well-formedness is tested.
+- ❌ "GNU Radio has been validated here." → GNU Radio **is** installed (3.10.12.0, `radio` env) and compiles all four flowgraphs, but no test instantiates a block and there is no hardware: runtime behavior and the RF link are still `UNPROVEN`. The suite checks XML, block presence/params vs `config.RADIO_PARAMS`, ZMQ roles and cross-mode DSP equivalence.
 - ❌ Any claim about "the plan says…" as behavior truth → plan ≠ truth; CODE WINS.
 
 ## 7. Spoken summaries
 
 **30 seconds:**
-"We had a working UDP pipeline that turns H.264 from a webcam into framed datagrams — 24 bytes of header plus payload, up to 1200. We added GNU Radio without touching that logic: shared `datagram`/`Reassembler` code plus a transport factory. Flip `config.TRANSPORT` to `"radio"` and the same byte-exact datagram is wrapped in a GNU Radio PDU — 10 bytes of PMT prefix — pushed over ZMQ to a BladeRF flowgraph, and received back through a HackRF flowgraph into the same reassembler and ffplay. 42 tests pass with no hardware, no GNU Radio installed. What is not yet proven is the RF link itself — that's a manual checklist."
+"We had a working UDP pipeline that turns H.264 from a webcam into framed datagrams — 24 bytes of header plus payload, up to 1200. We added GNU Radio without touching that logic: shared `datagram`/`Reassembler` code plus a transport factory. Flip `config.TRANSPORT` to `"radio"` and the same byte-exact datagram is wrapped in a GNU Radio PDU — 10 bytes of PMT prefix — pushed over ZMQ to a BladeRF flowgraph, and received back through a HackRF flowgraph into the same reassembler and ffplay. 42 tests passed then (159 after the radio-mode work) with no hardware and no GNU Radio needed to run them. What is not yet proven is the RF link itself — that's a manual checklist."
 
 **2 minutes:**
 "They started from a UDP-only H.264 live streamer. Camera → ffmpeg → Annex-B NAL units → parser → classifier by NAL type (SPS/PPS critical, IDR high) → fragmenter at 1176-byte units carrying a 24-byte big-endian header — sequence number, nalu id, fragment index/count, type, priority, monotonic timestamp, and payload size — capped at 1200 bytes per datagram. Receiver just reassembled by nalu id and fed ffplay.

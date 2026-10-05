@@ -12,6 +12,39 @@ SERVER_IP = '127.0.0.1'
 SERVER_PORT = 65432
 TRANSPORT = "radio"   # "udp" para el baseline UDP; "radio" para GNU Radio vía ZMQ (requiere requirements-radio.txt)
 
+# Radio del emisor (estación A) y del receptor (estación B): "blade" o "hackrf".
+# Se pueden sobrescribir con las variables de entorno RADIO_TX_MODE / RADIO_RX_MODE.
+TX_MODE = "blade"
+RX_MODE = "hackrf"
+
+# Tasa de símbolo GMSK compartida por los dos extremos del enlace. El número de
+# muestras por símbolo de cada flowgraph se deriva de aquí: sps = sample_rate / SYMBOL_RATE.
+SYMBOL_RATE = 2.5e6
+
+# Parámetros de RF por dispositivo. Solo se sincronizan al flowgraph las claves que
+# aparecen aquí (ver MODE_PARAM_NAMES en radio/radio_modes.py):
+#   blade  -> gr-bladeRF  (gain0 + if_gain0, corrección de DC/IQ solo en RX)
+#   hackrf -> gr-osmosdr  (un solo control de ganancia, sin if_gain)
+# Para emparejar TX y RX con distinta tasa de muestreo hay que mantener
+# sample_rate / SYMBOL_RATE igual en ambos extremos; por eso el sps se recalcula solo.
+RADIO_PARAMS = {
+    "blade": {
+        "sample_rate": 20e6,
+        "freq": 2.45e9,
+        "bandwidth": 20e6,
+        "gain": 40,
+        "if_gain": 20,
+        "dc_offset_mode": 2,
+        "iq_balance_mode": 2,
+    },
+    "hackrf": {
+        "sample_rate": 20e6,
+        "freq": 2.45e9,
+        "bandwidth": 20e6,
+        "gain": 40,
+    },
+}
+
 # SimpleRtp
 header_for_calculate_size = VideoHeader(0,0,0,0,0,Priority.CRITICAL,0,0)
 REAL_HEADER_SIZE = len(header_for_calculate_size.to_bytes())

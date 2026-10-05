@@ -43,7 +43,7 @@ To send the H.264 datagrams over the air, Python had to:
 
 1. keep the exact same datagram format (24 B header + payload ≤ 1200 B) `VERIFIED`;
 2. wrap that datagram in the GNU Radio PMT serialization so `ZMQ PULL/PUSH
-   Message Source/Sink` blocks accept it `VERIFIED` (README_FLOWGRAPHS.md:59-70);
+   Message Source/Sink` blocks accept it `VERIFIED` (README_FLOWGRAPHS.md:163-175);
 3. expose a switch so the app can use either UDP or the radio path without
    touching the pipeline `VERIFIED` (transport_factory.py, config.py:13).
 
@@ -60,7 +60,8 @@ To send the H.264 datagrams over the air, Python had to:
 | `radio/zmq_pdu_transport.py` | `ZMQPduTransport(Transport)`: PUSH bind 5555, sends `encode_u8vector_pdu(build_datagram(packet))` |
 | `radio/zmq_pdu_receiver.py` | `ZMQPduReceiver`: PULL connect 5556, decode PDU → parse datagram → `Reassembler` → ffplay |
 | `radio/reciever_radio.py` | Executable RX entry point (≈ `reciever_nalu.py` for the radio path) |
-| `radio/flowgraphs/tx_bladerf.grc`, `rx_hackrf.grc`, `README_FLOWGRAPHS.md` | **Reference** GNU Radio flowgraphs (BladeRF TX / HackRF RX) + manual hardware checklist |
+| `radio/flowgraphs/{tx,rx}_{blade,hackrf}.grc` + sus `.py` generados, `README_FLOWGRAPHS.md` | **Reference** GNU Radio flowgraphs: one per mode/direction, identical DSP chain, + manual hardware checklist |
+| `radio/radio_modes.py`, `radio/grc_sync.py`, `radio/run_radio.py` | Mode registry, `config.py → .grc` sync, and the `--check`/`--tx`/`--rx` entry point |
 | `requirements-radio.txt` | `pyzmq>=25.0` (radio path only) |
 
 ## Existing components refactored (behavior preserved) `VERIFIED`
@@ -86,8 +87,8 @@ To send the H.264 datagrams over the air, Python had to:
 | Dependency | Where | Purpose |
 |---|---|---|
 | `pyzmq>=25.0` | `requirements-radio.txt` | ZMQ PUSH/PULL sockets for the radio path only |
-| GNU Radio 3.10+ (system) | `radio/flowgraphs/README_FLOWGRAPHS.md:41-47` | Runtime for the `.grc` flowgraphs (not installed in this environment) |
-| gr-bladeRF (TX), gr-osmosdr (RX) | same | SDR hardware drivers for the reference flowgraphs |
+| GNU Radio 3.10+ (system) | `radio/flowgraphs/README_FLOWGRAPHS.md:143-154` | Runtime for the `.grc` flowgraphs; installed (3.10.12.0) in the `radio` conda env since 2026-10-05 |
+| gr-bladeRF (BladeRF modes), gr-osmosdr (HackRF modes) | same | SDR hardware drivers; both verified importable, neither verified on hardware |
 
 ## Before / After table
 
@@ -112,4 +113,4 @@ To send the H.264 datagrams over the air, Python had to:
   radio/zmq_pdu_transport.py:25-29).
 - The SDR link itself (BladeRF TX / HackRF RX) is described only by reference
   `.grc` files; it is **not proven by tests** in this repository
-  `PLAN_ONLY`/`UNPROVEN` (radio/flowgraphs/README_FLOWGRAPHS.md:72-81).
+  `PLAN_ONLY`/`UNPROVEN` (radio/flowgraphs/README_FLOWGRAPHS.md:176-195).

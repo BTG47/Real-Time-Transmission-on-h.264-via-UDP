@@ -1,0 +1,236 @@
+"""Fuente única de verdad de los modos de radio soportados (blade / hackrf).
+
+Resuelve, a partir de ``config.TX_MODE`` / ``config.RX_MODE``, qué bloque de radio
+usa cada flowgraph, con qué parámetros de RF y bajo qué nombre aparecen en el
+``.grc``. Los flowgraphs en sí son datos (XML) y se mantienen a mano en
+``radio/flowgraphs/``; este módulo es lo que los mantiene alineados con ``config.py``.
+
+Es Python puro a propósito: no importa ``gnuradio``/``bladeRF``/``osmosdr``, así la
+suite de tests corre sin GNU Radio ni hardware. Los imports de radio se hacen
+dentro de las funciones que abren los flowgraphs (``radio/run_radio.py``).
+"""
+
+import math
+import os
+from pathlib import Path
+
+import config
+
+FLOWGRAPHS_DIR = Path(__file__).resolve().parent / "flowgraphs"
+DIRECTIONS = ("tx", "rx")
+
+MODES = ("blade", "hackrf")
+
+# El slug del archivo .grc no coincide con el nombre del modo ("blade" -> "bladerf")
+# porque así se llaman los bloques de gr-bladeRF.
+MODE_SLUG = {"blade": "bladerf", "hackrf": "hackrf"}
+
+MODE_RADIO_BLOCKS = {
+    "blade": {"tx": "bladeRF_sink", "rx": "bladeRF_source"},
+    "hackrf": {"tx": "osmosdr_sink", "rx": "osmosdr_source"},
+}
+
+# gr-osmosdr selecciona el driver por "args"; gr-bladeRF no usa args.
+MODE_OSDR_ARGS = {"blade": "bladerf", "hackrf": "hackrf=0"}
+
+# HackRF es half-duplex: solo puede(link) transmitir o recibir, nunca ambas cosas.
+UNSUPPORTED_LINKS = {("hackrf", "hackrf")}
+
+SUPPORTED_LINKS = frozenset(
+    (tx_mode, rx_mode)
+    for tx_mode in MODES
+    for rx_mode in MODES
+    if (tx_mode, rx_mode) not in UNSUPPORTED_LINKS
+)
+
+MODE_PARAM_NAMES = {
+    "blade": {
+        "tx": {
+            "sample_rate": "sample_rate",
+            "freq": "freq",
+            "bandwidth": "bw",
+            "gain": "gain0",
+            "if_gain": "if_gain0",
+            "dc_offset_mode": "dc_offset_mode0",
+            "iq_balance_mode": "iq_balance_mode0",
+        },
+        "rx": {
+            "sample_rate": "sample_rate",
+            "freq": "freq",
+            "bandwidth": "bw",
+            "gain": "gain0",
+            "if_gain": "if_gain0",
+            "dc_offset_mode": "dc_offset_mode0",
+            "iq_balance_mode": "iq_balance_mode0",
+        },
+    },
+    "hackrf": {
+        "tx": {
+            "sample_rate": "sample_rate",
+            "freq": "freq0",
+            "bandwidth": "bw0",
+            "gain": "gain0",
+        },
+        "rx": {
+            "sample_rate": "sample_rate",
+            "freq": "freq0",
+            "bandwidth": "bw0",
+            "gain": "gain0",
+        },
+    },
+}
+
+MODE_CONFIG_VAR = {"tx": "TX_MODE", "rx": "RX_MODE"}
+MODE_ENV_VAR = {"tx": "RADIO_TX_MODE", "rx": "RADIO_RX_MODE"}
+
+GMSK_BLOCK = {"tx": "digital_gmsk_mod", "rx": "digital_gmsk_demod"}
+
+# Parámetros comunes que solo existen en el receptor (no apply al sink de TX).
+RX_ONLY_PARAMS = frozenset({"dc_offset_mode", "iq_balance_mode"})
+
+
+class UnsupportedLinkError(ValueError):
+    """Combinación de TX/RX que el proyecto no soporta."""
+
+
+def validate_mode(mode):
+    """Valida el nombre de un modo; devuelve el modo normalizado."""
+    if mode not in MODES:
+        raise ValueError(
+            f"modo de radio desconocido: {mode!r}. Modos soportados: {', '.join(MODES)}"
+        )
+    return mode
+
+
+def validate_direction(direction):
+    if direction not in DIRECTIONS:
+        raise ValueError(
+            f"dirección desconocida: {direction!r}. Direcciones soportadas: {', '.join(DIRECTIONS)}"
+        )
+    return direction
+
+
+def validate_link(tx_mode, rx_mode):
+    """Valida la combinación del enlace completo (se llama una vez por enlace)."""
+    validate_mode(tx_mode)
+    validate_mode(rx_mode)
+    if (tx_mode, rx_mode) in UNSUPPORTED_LINKS:
+        raise UnsupportedLinkError(
+            f"enlace hackrf→hackrf no soportado ({tx_mode}→{rx_mode}). "
+            "Cada estación usa un único radio; el proyecto cubre blade→blade, "
+            "blade→hackrf y hackrf→blade."
+        )
+
+
+def configured_mode(direction, environ=None):
+    """Modo efectivo de una dirección: variable de entorno > config.TX_MODE/RX_MODE."""
+    validate_direction(direction)
+    env = os.environ if environ is None else environ
+    override = env.get(MODE_ENV_VAR[direction])
+    mode = override or getattr(config, MODE_CONFIG_VAR[direction])
+    return validate_mode(mode)
+
+
+def params_for(mode):
+    """Copia de los parámetros de RF de un modo, validados contra el registry."""
+    validate_mode(mode)
+    try:
+        params = config.RADIO_PARAMS[mode]
+    except KeyError:
+        raise ValueError(
+            f"config.RADIO_PARAMS no tiene entrada para el modo {mode!r}; "
+            f"revisa que tenga exactamente: {', '.join(MODES)}"
+        ) from None
+    if not isinstance(params, dict) or not params:
+        raise ValueError(f"config.RADIO_PARAMS[{mode!r}] debe ser un dict no vacío")
+    return dict(params)
+
+
+def radio_block(mode, direction):
+    """Nombre del bloque GRC de radio para un modo y dirección."""
+    validate_mode(mode)
+    validate_direction(direction)
+    return MODE_RADIO_BLOCKS[mode][direction]
+
+
+def osdr_args(mode):
+    """Argumentos de selección de driver para gr-osmosdr."""
+    validate_mode(mode)
+    return MODE_OSDR_ARGS[mode]
+
+
+def param_name(mode, direction, key):
+    """Nombre del parámetro tal como aparece en el .grc para un modo/dirección."""
+    validate_mode(mode)
+    validate_direction(direction)
+    mapping = MODE_PARAM_NAMES[mode][direction]
+    try:
+        return mapping[key]
+    except KeyError:
+        raise ValueError(
+            f"el parámetro {key!r} no existe para {mode}→{direction} "
+            f"(disponibles: {', '.join(sorted(mapping))})"
+        ) from None
+
+
+def grc_params(mode, direction, params=None):
+    """Traduce RADIO_PARAMS al gramo de parámetros {param .grc: valor}."""
+    validate_mode(mode)
+    validate_direction(direction)
+    values = params_for(mode) if params is None else params
+    translated = {}
+    for key, value in values.items():
+        if key in RX_ONLY_PARAMS and direction == "tx":
+            # El sink de TX no expone corrección de DC/IQ; se ignora en vez de fallar.
+            continue
+        translated[param_name(mode, direction, key)] = value
+    return translated
+
+
+def gmsk_sps(sample_rate=None, symbol_rate=None):
+    """Muestras por símbolo de GMSK: sps = sample_rate / symbol_rate (entero >= 1)."""
+    if sample_rate is None:
+        raise ValueError("gmsk_sps necesita sample_rate")
+    if symbol_rate is None:
+        symbol_rate = config.SYMBOL_RATE
+    sps = sample_rate / symbol_rate
+    if not math.isfinite(sps) or sps < 1 or not float(sps).is_integer():
+        raise ValueError(
+            f"sample_rate={sample_rate} / SYMBOL_RATE={symbol_rate} = {sps}; "
+            "debe ser un entero >= 1 para que TX y RX compartan la tasa de símbolo"
+        )
+    return int(sps)
+
+
+def sps_for(mode, params=None):
+    """sps que le corresponde a un modo con su sample_rate configurado."""
+    values = params_for(mode) if params is None else params
+    return gmsk_sps(values["sample_rate"])
+
+
+def flowgraph_path(mode, direction):
+    validate_mode(mode)
+    validate_direction(direction)
+    return FLOWGRAPHS_DIR / f"{direction}_{MODE_SLUG[mode]}.grc"
+
+
+def generated_path(mode, direction):
+    validate_mode(mode)
+    validate_direction(direction)
+    return FLOWGRAPHS_DIR / f"{direction}_{MODE_SLUG[mode]}.py"
+
+
+def describe(direction, environ=None):
+    """Resumen legible de una dirección, para `run_radio.py --check`."""
+    mode = configured_mode(direction, environ=environ)
+    params = params_for(mode)
+    return {
+        "direction": direction,
+        "mode": mode,
+        "block": radio_block(mode, direction),
+        "flowgraph": flowgraph_path(mode, direction),
+        "generated": generated_path(mode, direction),
+        "sps": sps_for(mode),
+        "symbol_rate": config.SYMBOL_RATE,
+        "params": params,
+    }
