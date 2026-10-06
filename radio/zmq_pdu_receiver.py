@@ -6,18 +6,20 @@ except ImportError:
 from typing import Callable, Optional
 from packets.reassembler import Reassembler
 from transport.datagram import parse_datagram
-from radio.pmt_codec import decode_pdu_data
+from radio.pmt_codec import decode_pdu_data, PmtDecodeError
 from radio.config_radio import ZMQ_RX_ENDPOINT, ZMQ_RX_CONNECT, ZMQ_RCVTIMEO_MS
+from radio.debug_log import DebugReporter
 
 TIMEOUT_EXCEPTION = getattr(zmq, "Again", TimeoutError)
 
 class ZMQPduReceiver:
-    def __init__(self, endpoint=None, context=None, socket=None, connect=None, rcvtimeo_ms=None):
+    def __init__(self, endpoint=None, context=None, socket=None, connect=None, rcvtimeo_ms=None, reporter=None):
         self._owns_socket = socket is None
         self._owns_context = context is None
         self._context = context if context is not None else zmq.Context()
         self._socket = socket
         self.endpoint = endpoint if endpoint is not None else ZMQ_RX_ENDPOINT
+        self.debug = reporter if reporter is not None else DebugReporter("RX")
         if self._socket is None:
             self._socket = self._context.socket(zmq.PULL)
             if connect if connect is not None else ZMQ_RX_CONNECT:
@@ -27,13 +29,35 @@ class ZMQPduReceiver:
             self._socket.setsockopt(zmq.RCVTIMEO, rcvtimeo_ms if rcvtimeo_ms is not None else ZMQ_RCVTIMEO_MS)
 
     def recv_timeout(self) -> Optional[bytes]:
-        try:
-            frame = self._socket.recv()
-        except TIMEOUT_EXCEPTION:
-            return None
-        return decode_pdu_data(frame)
+        """Siguiente datagrama válido, o None si el socket se quedó sin tiempo.
+
+        Cuenta toda trama que llega, incluso las que no son un PDU de GNU Radio
+        (ruido de RF). Antes esas tramas tumbaban el proceso con un
+        PmtDecodeError; ahora se cuentan y se descartan, para poder distinguir
+        'no llega nada' de 'llega pero no se puede demodular'.
+        """
+        while True:
+            try:
+                frame = self._socket.recv()
+            except TIMEOUT_EXCEPTION:
+                self.debug.incr("timeouts")
+                self.debug.summary()
+                return None
+            self.debug.incr("tramas")
+            self.debug.head(f"pdu {len(frame)}B", frame)
+            try:
+                datagram = decode_pdu_data(frame)
+            except PmtDecodeError as error:
+                self.debug.incr("no_pmt")
+                self.debug.note(f"no_pmt: {error}")
+                continue
+            self.debug.incr("validas")
+            self.debug.incr("bytes", len(datagram))
+            self.debug.summary()
+            return datagram
 
     def close(self) -> None:
+        self.debug.summary(force=True, note="fin RX")
         if self._socket is not None:
             self._socket.close(0)
             self._socket = None
@@ -51,6 +75,7 @@ def run_recv_loop(rx, reassembler, on_nalu: Callable[[bytes], None], on_timeout:
         header, payload = parse_datagram(datagram)
         final_nalu = reassembler.feed(header, payload)
         if final_nalu is not None:
+            rx.debug.incr("nalus")
             on_nalu(final_nalu)
 
 def main() -> None:
@@ -68,7 +93,14 @@ def main() -> None:
             ffplay_process.stdin.flush()
 
     def on_timeout() -> bool:
-        print("Tiempo de espera agotado, fin de recepción")
+        # El mensaje dice qué se recibió, para que un timeout sin datos sea
+        # distinguible de uno con tramas que nunca cerraron un NALU.
+        print(
+            f"Tiempo de espera agotado tras {rx.debug.elapsed:.1f}s: "
+            f"tramas={rx.debug.get('tramas')} validas={rx.debug.get('validas')} "
+            f"no_pmt={rx.debug.get('no_pmt')} nalus={rx.debug.get('nalus')} "
+            f"bytes={rx.debug.get('bytes')}"
+        )
         if ffplay_process.stdin is not None:
             ffplay_process.stdin.close()
         ffplay_process.terminate()

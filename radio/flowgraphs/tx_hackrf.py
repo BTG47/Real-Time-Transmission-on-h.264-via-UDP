@@ -9,7 +9,6 @@
 # Description: TX flowgraph HackRF: recibe un PDU PMT de H.264 (pmt::serialize_str(cons(dict, u8vector))) por ZMQ PULL en tcp://127.0.0.1:5555, lo envuelve en ráfaga (access code + header de longitud de 16 bits), aplica GMSK (8 sps, bt 0.3) y transmite con un HackRF vía gr-osmosdr a 2.45 GHz / 20 Msps. Se selecciona con TX_MODE="hackrf" en config.py.
 # GNU Radio version: 3.10.12.0
 
-from gnuradio import blocks
 from gnuradio import digital
 from gnuradio import gr
 from gnuradio.filter import firdes
@@ -35,11 +34,6 @@ class tx_hackrf(gr.top_block):
         self.flowgraph_started = threading.Event()
 
         ##################################################
-        # Variables
-        ##################################################
-        self.hdr_format = hdr_format = digital.header_format_default(digital.packet_utils.default_access_code,0, 1)
-
-        ##################################################
         # Blocks
         ##################################################
 
@@ -57,33 +51,21 @@ class tx_hackrf(gr.top_block):
         self.osmosdr_sink_0.set_bb_gain(20, 0)
         self.osmosdr_sink_0.set_antenna('', 0)
         self.osmosdr_sink_0.set_bandwidth(20e6, 0)
-        self.digital_protocol_formatter_bb_0 = digital.protocol_formatter_bb(hdr_format, 'packet_len')
         self.digital_gmsk_mod_0 = digital.gmsk_mod(
             samples_per_symbol=8,
             bt=0.3,
             verbose=False,
             log=False,
             do_unpack=True)
-        self.blocks_tagged_stream_mux_0 = blocks.tagged_stream_mux(gr.sizeof_char*1, 'packet_len', 0)
 
 
         ##################################################
         # Connections
         ##################################################
         self.msg_connect((self.zeromq_pull_msg_source_0, 'out'), (self.pdu_pdu_to_tagged_stream_0, 'pdus'))
-        self.connect((self.blocks_tagged_stream_mux_0, 0), (self.digital_gmsk_mod_0, 0))
         self.connect((self.digital_gmsk_mod_0, 0), (self.osmosdr_sink_0, 0))
-        self.connect((self.digital_protocol_formatter_bb_0, 0), (self.blocks_tagged_stream_mux_0, 0))
-        self.connect((self.pdu_pdu_to_tagged_stream_0, 0), (self.blocks_tagged_stream_mux_0, 1))
-        self.connect((self.pdu_pdu_to_tagged_stream_0, 0), (self.digital_protocol_formatter_bb_0, 0))
+        self.connect((self.pdu_pdu_to_tagged_stream_0, 0), (self.digital_gmsk_mod_0, 0))
 
-
-    def get_hdr_format(self):
-        return self.hdr_format
-
-    def set_hdr_format(self, hdr_format):
-        self.hdr_format = hdr_format
-        self.digital_protocol_formatter_bb_0.set_header_format(self.hdr_format)
 
 
 

@@ -162,7 +162,9 @@ pyzmq 27.2 is installed.
 | `test_params_de_rf_coinciden_con_config` | every RF value in the `.grc` equals `config.RADIO_PARAMS[mode]` |
 | `test_sps_del_flowgraph_deriva_de_la_tasa_de_simbolo` | `samples_per_symbol == sample_rate / SYMBOL_RATE` in all four |
 | `test_tx_usa_la_misma_cadena_dsp` / `test_rx_...` | the DSP chain is identical across the four flowgraphs (only the radio block differs) |
-| `test_hdr_format_usa_el_mismo_access_code_por_defecto` | TX emits `packet_utils.default_access_code` and the RX correlator consumes the same |
+| `test_el_access_code_del_framing_es_el_que_correlaciona_el_rx` | the 64 access-code bits built by `radio/framing.py` are the ones the RX correlator matches |
+| `test_el_generado_del_tx_no_crea_ningun_header_format` | the generated TX has no `header_format_default` / `protocol_formatter` |
+| `test_framing.py` (21) | header layout (access code + `uint16` length ×2), payload passthrough, empty/1-byte/max payload, oversize rejection |
 | `test_tx_pull_connect_5555` / `test_rx_push_bind_5556` / `test_roles_bind_connect_par` | ZMQ endpoints and the bind/connect role split |
 | `test_conexiones_referencian_bloques_existentes` | no connection references a missing block |
 | `test_flowgraph_sync.py` (21) | `config.py → .grc` patching is idempotent, minimal-diff, and rejects an inconsistent `sps` |

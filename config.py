@@ -7,6 +7,13 @@ DEBUG = False
 # Configuración de ffmpeg_video_source.py
 LECTURE_SIZE = 4096
 
+# Fuente de video del emisor: "camera" (webcam vía ffmpeg) o "test" (sintética,
+# synthetic_video_source.py, sin webcam y determinista). Se puede sobrescribir con
+# la variable de entorno VIDEO_SOURCE.
+VIDEO_SOURCE = "camera"
+SYNTHETIC_FRAME_PAYLOAD = 1024      # bytes de cada NALU de slice
+SYNTHETIC_FPS = 30.0                # frames por segundo simulados
+
 # Configuración para UDP transport
 SERVER_IP = '127.0.0.1'
 SERVER_PORT = 65432

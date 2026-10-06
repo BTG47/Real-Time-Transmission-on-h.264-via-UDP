@@ -12,6 +12,10 @@ script se encarga de lo que hay que hacer siempre y en el mismo orden:
 
 ``--check`` hace el mismo diagnóstico sin escribir ni ejecutar nada, que es lo que
 hay que correr antes de tocar una radio.
+
+``--debug`` es un atajo de ``RADIO_DEBUG=1`` que además se propaga al proceso del
+flowgraph, para ver los conteos de tramas de TX/RX sin tener que exportar la
+variable a mano.
 """
 
 import argparse
@@ -22,9 +26,11 @@ from pathlib import Path
 
 if __package__:
     from . import grc_sync, radio_modes
+    from .config_radio import RADIO_DEBUG_ENV, debug_enabled
 else:                                    # ejecución directa: python radio/run_radio.py
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from radio import grc_sync, radio_modes
+    from radio.config_radio import RADIO_DEBUG_ENV, debug_enabled
 
 RADIO_DIR = Path(__file__).resolve().parent
 
@@ -48,11 +54,12 @@ class CompileError(Exception):
 class Plan:
     """Resolución de la invocación: qué se va a correr y con qué modos."""
 
-    def __init__(self, action, direction, tx_mode, rx_mode):
+    def __init__(self, action, direction, tx_mode, rx_mode, debug=False):
         self.action = action
         self.direction = direction
         self.tx_mode = tx_mode
         self.rx_mode = rx_mode
+        self.debug = debug
 
     @property
     def supported(self):
@@ -64,7 +71,8 @@ class Plan:
 
     def __repr__(self):
         return (f"Plan(action={self.action!r}, direction={self.direction!r}, "
-                f"tx_mode={self.tx_mode!r}, rx_mode={self.rx_mode!r})")
+                f"tx_mode={self.tx_mode!r}, rx_mode={self.rx_mode!r}, "
+                f"debug={self.debug!r})")
 
 
 def build_plan(argv, environ=None):
@@ -77,6 +85,9 @@ def build_plan(argv, environ=None):
     group.add_argument("--rx", action="store_true", help="recibir")
     group.add_argument("--check", action="store_true",
                        help="diagnostica el enlace sin escribir ni ejecutar")
+    # --debug es un modificador, no una acción: se puede combinar con cualquiera.
+    parser.add_argument("--debug", action="store_true",
+                        help="igual que RADIO_DEBUG=1: vuelca conteos y hex de tramas")
     args = _parse_args(parser, argv)
 
     if args.tx and args.rx:
@@ -91,7 +102,7 @@ def build_plan(argv, environ=None):
         rx_mode = radio_modes.configured_mode("rx", environ)
     except ValueError as error:
         raise LinkError(str(error)) from error
-    plan = Plan(action, direction, tx_mode, rx_mode)
+    plan = Plan(action, direction, tx_mode, rx_mode, debug=args.debug)
     if not plan.supported:
         raise LinkError(
             f"enlace {tx_mode}→{rx_mode} no soportado; "
@@ -108,7 +119,7 @@ def _parse_args(parser, argv):
             raise
         raise UsageError(
             f"llamada inválida ({' '.join(argv) or 'sin argumentos'}): "
-            "usa --tx, --rx o --check") from error
+            "usa --tx, --rx o --check (con --debug opcional)") from error
 
 
 def _format_links():
@@ -239,7 +250,11 @@ def run(mode, direction, environ=None):
         return error.code
     generated = radio_modes.generated_path(mode, direction)
     print(f"ejecutando {generated.name} ({mode}/{direction})")
-    return subprocess.run([sys.executable, str(generated)]).returncode
+    child_env = dict(environ if environ is not None else os.environ)
+    if debug_enabled(child_env):
+        print("debug activo: se volcarán conteos y hex de tramas")
+    return subprocess.run([sys.executable, str(generated)],
+                          env=child_env).returncode
 
 
 def _report(plan):
@@ -266,6 +281,11 @@ def main(argv=None):
     except LinkError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+
+    if plan.debug:
+        # Atajo de RADIO_DEBUG=1: se propaga al proceso del flowgraph y a los
+        # módulos que leen la variable (radio.debug_log la consulta en cada llamada).
+        os.environ[RADIO_DEBUG_ENV] = "1"
 
     if plan.action == "check":
         problems = check(plan.tx_mode, plan.rx_mode)

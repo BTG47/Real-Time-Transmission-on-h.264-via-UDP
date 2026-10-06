@@ -89,6 +89,18 @@ class TestPlan(RunRadioTestCase):
         with self.assertRaises(run_radio.UsageError):
             run_radio.build_plan(["--check", "--tx"], {})
 
+    def test_debug_es_un_atajo_de_radigo_debug(self):
+        plan = run_radio.build_plan(["--tx", "--debug"], {})
+        self.assertTrue(plan.debug)
+        self.assertEqual(plan.direction, "tx")
+
+    def test_debug_tambien_admite_check(self):
+        self.assertTrue(run_radio.build_plan(["--check", "--debug"], {}).debug)
+
+    def test_debug_por_defecto_esta_apagado(self):
+        self.assertFalse(run_radio.build_plan(["--tx"], {}).debug)
+        self.assertFalse(run_radio.build_plan(["--check"], {}).debug)
+
     def test_ninguna_accion_por_defecto_es_check(self):
         self.assertEqual(run_radio.build_plan([], {}).action, "check")
 

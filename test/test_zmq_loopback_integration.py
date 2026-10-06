@@ -10,6 +10,7 @@ from packets.packetizer import NALUPacket
 from packets.priority_classifier import Priority
 from packets.reassembler import Reassembler
 from radio.pmt_codec import encode_u8vector_pdu, decode_pdu_data
+from radio.framing import strip_frame_header
 from transport.datagram import build_datagram, parse_datagram
 from radio.zmq_pdu_transport import ZMQPduTransport
 from radio.zmq_pdu_receiver import ZMQPduReceiver
@@ -24,7 +25,7 @@ class TestZmqLoopback(unittest.TestCase):
 
         packet = NALUPacket(1, 7, 0, 2, 1, Priority.NORMAL, 0, b"XYZ")
         self.assertEqual(tx.send_packet(packet), 27)
-        datagram = rx.recv_timeout()
+        datagram = strip_frame_header(rx.recv_timeout())
         self.assertIsNotNone(datagram)
         header, payload = parse_datagram(datagram)
         self.assertEqual(header.nalu_id, 7)
@@ -41,7 +42,7 @@ class TestZmqLoopback(unittest.TestCase):
         r = Reassembler()
         out = []
         for _ in range(2):
-            d = rx.recv_timeout()
+            d = strip_frame_header(rx.recv_timeout())
             self.assertIsNotNone(d)
             h, p = parse_datagram(d)
             n = r.feed(h, p)

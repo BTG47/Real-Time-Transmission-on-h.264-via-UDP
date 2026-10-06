@@ -5,6 +5,7 @@ from xml.dom import minidom
 import config
 import radio.config_radio as radio_config
 from radio import radio_modes
+from radio.framing import DEFAULT_ACCESS_CODE_BITS
 
 FLOWGRAPHS_DIR = "radio/flowgraphs"
 
@@ -221,57 +222,57 @@ class TestGmskEmparejado(unittest.TestCase):
                 self.assertEqual(correlator["params"]["access_code"],
                                  "digital.packet_utils.default_access_code")
 
-    def test_hdr_format_usa_el_mismo_access_code_por_defecto(self):
-        # access_code=0 en el .grc es el centinela que grcc traduce a
-        # digital.packet_utils.default_access_code; el RX correlaciona el mismo.
+    def test_el_access_code_del_framing_es_el_que_correlaciona_el_rx(self):
+        # El header ya no lo arma el .grc sino radio/framing.py, asi que lo que
+        # hay que comprobar es que sus 64 bits son los que correlaciona el RX.
         for mode in radio_modes.MODES:
             with self.subTest(mode=mode):
-                hdr = _only(_blocks_of(radio_modes.flowgraph_path(mode, "tx")),
-                            "variable_header_format_default")
-                self.assertEqual(hdr["params"]["bps"], "1")
+                generated = radio_modes.generated_path(mode, "rx").read_text()
+                self.assertIn("digital.packet_utils.default_access_code",
+                              generated)
+                self.assertEqual(
+                    DEFAULT_ACCESS_CODE_BITS,
+                    "1010110011011101101001001110001011110010100011000010000011111100",
+                    "el access code del framing tiene que ser el de GNU Radio")
+
+    def test_el_generado_del_tx_no_crea_ningun_header_format(self):
+        # El header_format_default solo servia para alimentar al
+        # protocol_formatter_bb, que se come el payload. Ver radio/framing.py.
+        for mode in radio_modes.MODES:
+            with self.subTest(mode=mode):
                 generated = radio_modes.generated_path(mode, "tx").read_text()
-                self.assertIn(
-                    "digital.header_format_default(digital.packet_utils.default_access_code",
-                    generated,
-                )
-                rx_generated = radio_modes.generated_path(mode, "rx").read_text()
-                self.assertIn(
-                    "digital.packet_utils.default_access_code",
-                    rx_generated,
-                )
+                self.assertNotIn("header_format_default", generated)
+                self.assertNotIn("protocol_formatter", generated)
 
 
 class TestCadenaTx(unittest.TestCase):
-    def test_tx_formatter_y_mux_antes_del_mod(self):
-        # El patrón access-code + header: el payload sale de
-        # pdu_pdu_to_tagged_stream y el header de digital_protocol_formatter_bb,
-        # ambos se fusionan en un blocks_tagged_stream_mux antes de gmsk_mod.
+    def test_tx_no_tiene_formatter_ni_mux(self):
+        # El TX es una sola cadena: pdu_to_tagged_stream -> gmsk_mod -> radio.
+        # El mux sobra desde que solo hay una rama, y el formatter sobra porque
+        # descarta el payload (el header lo arma radio/framing.py).
         for mode, path in TX_FILES:
             with self.subTest(mode=mode):
                 blocks = _blocks_of(path)
-                fmt = _by_type(blocks, "digital_protocol_formatter_bb")
-                self.assertTrue(fmt, f"{path} necesita digital_protocol_formatter_bb")
-                self.assertEqual(fmt[0]["params"]["len_tag_key"], "packet_len")
-                mux = _by_type(blocks, "blocks_tagged_stream_mux")
-                self.assertTrue(mux, f"{path} necesita blocks_tagged_stream_mux")
-                self.assertEqual(mux[0]["params"]["lengthtagname"], "packet_len")
-                self.assertEqual(mux[0]["params"]["ninputs"], "2")
+                self.assertFalse(_by_type(blocks, "blocks_tagged_stream_mux"),
+                                 f"{path} no deberia tener mux: ya hay una sola rama")
+                self.assertFalse(_by_type(blocks, "digital_protocol_formatter_bb"),
+                                 f"{path} no deberia tener formatter: se come el payload")
+                self.assertFalse(_by_type(blocks, "variable_header_format_default"),
+                                 f"{path} no deberia declarar header_format")
 
-    def test_tx_cadena_pdu_formatter_mux(self):
-        # Cadena: pdu_to_tagged_stream -> formatter (header) y -> mux (payload);
-        # formatter -> mux (input 0); mux -> gmsk_mod.
+    def test_tx_cadena_pdu_directo_al_modulador(self):
+        # pdu_to_tagged_stream -> gmsk_mod -> sink de radio. El PDU entra ya
+        # framed (radio/framing.py), asi que no hay nada mas que insertar.
         for mode, path in TX_FILES:
             with self.subTest(mode=mode):
                 blocks = _blocks_of(path)
                 conns = _connections_of(path)
                 p2ts = _only(blocks, "pdu_pdu_to_tagged_stream")["id"]
-                fmt = _only(blocks, "digital_protocol_formatter_bb")["id"]
-                mux = _only(blocks, "blocks_tagged_stream_mux")["id"]
                 mod = _only(blocks, "digital_gmsk_mod")["id"]
-                self.assertIn((p2ts, "0", fmt, "0"), conns)
-                self.assertIn((p2ts, "0", mux, "1"), conns)
-                self.assertIn((fmt, "0", mux, "0"), conns)
-                self.assertIn((mux, "0", mod, "0"), conns)
+                self.assertIn((p2ts, "0", mod, "0"), conns)
+                outs = [c for c in conns if c[0] == p2ts]
+                self.assertEqual(len(outs), 1,
+                                 "el PDU debe tener una sola salida")
 
     def test_tx_mismo_len_tag_y_tipo(self):
         for mode in radio_modes.MODES:

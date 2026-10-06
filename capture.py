@@ -1,11 +1,16 @@
 import subprocess
+import os
+import sys
 from packets.nalu_parser import extract_nalus_chunk, nalu_type, nalu_type_name
 from packets.packetizer import Paketizer
 from ffmpeg_video_source import FfmpegVideoSource
+from synthetic_video_source import SyntheticVideoSource
+from radio.zmq_pdu_transport import NoPeerError
 from transport.transport_factory import get_transport
 from packets.priority_classifier import obtain_classification_nalu
 from packets.packetScheduler import PacketScheduler
 from metrics.sender_metrics import SenderMetrics
+import config
 from config import DEBUG
 # =======================
 # Información del paquete
@@ -17,14 +22,31 @@ def print_nalu(idx, type_nalu, nalu_name, nalu_size):
     print(f"Nombre de nalu: {nalu_name}")
     print(f"Tam {nalu_size}")
 
+def make_video_source():
+    """Elige la fuente de video según VIDEO_SOURCE (o la variable de entorno).
+
+    "test" permite ejercitar todo el enlace sin webcam y con bytes
+    deterministas, que es lo que hace comparables dos corridas.
+    """
+    which = os.environ.get("VIDEO_SOURCE", config.VIDEO_SOURCE).strip().lower()
+    if which == "camera":
+        return FfmpegVideoSource()
+    if which == "test":
+        print(f"Fuente de video sintética: {config.SYNTHETIC_FRAME_PAYLOAD}B por NALU, "
+              f"{config.SYNTHETIC_FPS:g} fps\n")
+        return SyntheticVideoSource(frame_payload=config.SYNTHETIC_FRAME_PAYLOAD,
+                                    fps=config.SYNTHETIC_FPS)
+    raise ValueError(
+        f"VIDEO_SOURCE={which!r} no válido; usa 'camera' o 'test'")
+
 transport = get_transport()
 logicPacket = Paketizer()
 schedule = PacketScheduler()
 source = None
 sender = None
-print("Listening to /dev/video0... Parsing incoming NAL Units:\n")
+print("Escuchando la fuente de video... Parseando NAL Units entrantes:\n")
 try:
-    source = FfmpegVideoSource()
+    source = make_video_source()
     sender = SenderMetrics()
     
     while True:
@@ -56,6 +78,11 @@ try:
                             sender.record(packet,sent_data_size=bytes_send_size)
 
     
+except NoPeerError as error:
+    # El PUSH de ZMQ se queda esperando si nadie conectó al PULL (el flowgraph de TX).
+    print(f"\n{error}", file=sys.stderr)
+    if sender is not None:
+        sender.summary()
 except KeyboardInterrupt:
     print("Acabando el proceso...")
     if sender is not None:

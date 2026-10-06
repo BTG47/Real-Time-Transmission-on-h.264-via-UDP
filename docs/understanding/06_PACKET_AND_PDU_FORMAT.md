@@ -84,7 +84,28 @@ One-line form:
 07060a000000001b0100000000010000000100000001050100000000000000000003010203   # 37 B
 ```
 
-Evidence: prefix/length math (`test_pmt_codec.py`), `send_packet` returns 27 while the sent frame is `encode_u8vector_pdu(build_datagram(packet))` (`test_zmq_pdu_transport.py:41-43`), header bytes (`test_datagram.py:13-17`).
+Evidence: prefix/length math (`test_pmt_codec.py`), `send_packet` returns 27 while the sent PDU is `encode_u8vector_pdu(build_frame(build_datagram(packet)))` (`test_zmq_pdu_transport.py`), header bytes (`test_datagram.py:13-17`).
+
+## 3b. RF framing layer (added by S2)
+
+The datagram above is *not* what goes on air. `radio/framing.py` wraps it before
+the PDU is serialized, because GNU Radio 3.10.12's
+`digital_protocol_formatter_bb` only emits the header and drops the payload while
+`tagged_stream_block` consumes the whole PDU:
+
+```
+ac dd a4 e2 f2 8c 20 fc   00 1b 00 1b   <27-byte datagram>
+└──── access code 64 b ──┘ └len x2 (u16) ┘
+```
+
+- 12 bytes of overhead; `payload` is the datagram from §3 verbatim.
+- The access code is `digital.packet_utils.default_access_code` (the same one the
+  RX correlator matches) — `VERIFIED` by `test_framing.py` and by a GNU Radio
+  loopback that recovers the payload byte-exact (`radio/loopback_dsp.py`).
+- `strip_frame_header()` is the Python inverse, used by the ZMQ loopback tests to
+  model what the RX correlator + `repack_bits` do in hardware.
+- Length fields are 16-bit, so the payload cap is 65535 B; 1177 B datagrams are
+  unaffected.
 
 ## 4. GNU Radio side: what consumes it
 
