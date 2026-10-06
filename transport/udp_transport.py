@@ -20,6 +20,11 @@ class UdpTransport(Transport):
         self.sender_socket.sendto(data_to_send, (SERVER_IP, SERVER_PORT))
         return len(data_to_send)
 
+    def send_bytes(self, data: bytes) -> int:
+        """Payload crudo: sin cabecera de vídeo ni tamaño mínimo de datagrama."""
+        self.sender_socket.sendto(data, (SERVER_IP, SERVER_PORT))
+        return len(data)
+
     def send_single_header(self, nalu_packet_sequence, nalu_id, nalu_fragment_index, 
                            nalu_fragment_count,nalu_type, nalu_priority, nalu_timestamp_ns,
                            nalu_payload_size):

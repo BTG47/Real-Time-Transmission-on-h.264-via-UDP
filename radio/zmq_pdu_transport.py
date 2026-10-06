@@ -51,6 +51,21 @@ class ZMQPduTransport(Transport):
         self.debug.summary()
         return len(datagram)
 
+    def send_bytes(self, data: bytes) -> int:
+        """Payload crudo, sin VideoHeader. Sigue pasando por radio/framing.py.
+
+        El RX necesita el access code delante para que el correlator dispare:
+        lo que se omite aquí es solo la cabecera de vídeo, no la de RF.
+        """
+        frame = encode_u8vector_pdu(build_frame(data))
+        self.debug.incr("intentos")
+        self.debug.head(f"pdu {len(frame)}B crudo {len(data)}B", data)
+        self._send(frame)
+        self.debug.incr("tramas")
+        self.debug.incr("bytes", len(data))
+        self.debug.summary()
+        return len(data)
+
     def has_peer(self) -> bool:
         """True si hay al menos un PULL conectado.
 
