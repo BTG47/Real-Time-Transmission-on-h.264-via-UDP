@@ -14,10 +14,13 @@ from radio.framing import (
     DEFAULT_ACCESS_CODE_BITS,
     HEADER_NBYTES,
     MAX_PAYLOAD,
+    TAIL_PAD_BYTE,
+    TAIL_PAD_BYTES,
     FramingError,
     access_code_bytes,
     build_frame,
     frame_overhead,
+    strip_frame_header,
 )
 
 
@@ -55,8 +58,8 @@ class TestHeader(unittest.TestCase):
         self.assertEqual(HEADER_NBYTES, 12)
         self.assertEqual(HEADER_NBYTES, ACCESS_CODE_NBYTES + 4)
 
-    def test_overhead_coincide_con_el_header(self):
-        self.assertEqual(frame_overhead(), HEADER_NBYTES)
+    def test_overhead_es_header_mas_relleno_de_cola(self):
+        self.assertEqual(frame_overhead(), HEADER_NBYTES + TAIL_PAD_BYTES)
 
     def test_el_header_empieza_con_el_access_code(self):
         frame = build_frame(b"hola")
@@ -84,20 +87,20 @@ class TestHeader(unittest.TestCase):
     def test_el_payload_viene_al_final_sin_tocar(self):
         payload = bytes(range(256))
         frame = build_frame(payload)
-        self.assertEqual(frame[HEADER_NBYTES:], payload)
+        self.assertEqual(frame[HEADER_NBYTES:HEADER_NBYTES + len(payload)], payload)
 
     def test_payload_vacio(self):
         frame = build_frame(b"")
-        self.assertEqual(len(frame), HEADER_NBYTES)
+        self.assertEqual(len(frame), HEADER_NBYTES + TAIL_PAD_BYTES)
         self.assertEqual(frame[8:12], b"\x00\x00\x00\x00")
 
     def test_payload_de_un_byte(self):
         frame = build_frame(b"\x42")
-        self.assertEqual(frame[HEADER_NBYTES:], b"\x42")
+        self.assertEqual(frame[HEADER_NBYTES:HEADER_NBYTES + 1], b"\x42")
 
     def test_payload_maximo(self):
         frame = build_frame(b"\x00" * MAX_PAYLOAD)
-        self.assertEqual(len(frame), HEADER_NBYTES + MAX_PAYLOAD)
+        self.assertEqual(len(frame), HEADER_NBYTES + MAX_PAYLOAD + TAIL_PAD_BYTES)
 
     def test_payload_que_no_cabe(self):
         with self.assertRaises(FramingError):
@@ -107,7 +110,16 @@ class TestHeader(unittest.TestCase):
         # El RX recorta por el campo de longitud, así que un payload no puede
         # contenerse en dos tramas ni apretarse en una.
         self.assertEqual(build_frame(b"abc"), access_code_bytes()
-                         + b"\x00\x03\x00\x03" + b"abc")
+                         + b"\x00\x03\x00\x03" + b"abc"
+                         + bytes([TAIL_PAD_BYTE]) * TAIL_PAD_BYTES)
+
+    def test_el_relleno_de_cola_va_despues_del_payload_y_se_puede_quitar(self):
+        # Sin relleno la trama es header + payload; con relleno el RX lo ignora
+        # porque el header declara la longitud real.
+        self.assertGreaterEqual(TAIL_PAD_BYTES, 1)
+        self.assertEqual(build_frame(b"abc", tail_pad=0),
+                         access_code_bytes() + b"\x00\x03\x00\x03" + b"abc")
+        self.assertEqual(strip_frame_header(build_frame(b"abc")), b"abc")
 
 
 class TestCompatibleConElHeaderDeGnuRadio(unittest.TestCase):
@@ -129,7 +141,7 @@ class TestCompatibleConElHeaderDeGnuRadio(unittest.TestCase):
         self.assertEqual(frame[:8], access_code_bytes())
         self.assertEqual(frame[8:10], b"\x00\x02")
         self.assertEqual(frame[10:12], b"\x00\x02")
-        self.assertEqual(frame[12:], payload)
+        self.assertEqual(frame[12:12 + len(payload)], payload)
 
     def test_el_header_de_gnu_radio_tambien_dos_campos(self):
         # Si esto cambia, el RX generated se queda sin longitudes que leer.

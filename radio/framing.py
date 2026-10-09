@@ -33,6 +33,14 @@ ACCESS_CODE_NBYTES = len(DEFAULT_ACCESS_CODE_BITS) // 8
 LENGTH_NBYTES = 2
 HEADER_NBYTES = ACCESS_CODE_NBYTES + 2 * LENGTH_NBYTES  # 8 + 2 + 2 = 12
 
+# Relleno tras el payload. El modulador GMSK es causal: el pulso gaussiano de los
+# últimos símbolos solo sale cuando llegan símbolos nuevos. En ráfagas (la trama va
+# sola, con silencio detrás) esa cola se pierde y los 1–2 últimos bits del payload
+# llegan corruptos aunque no haya ruido (medido en docs/understanding/13). Un byte
+# de relleno la deja salir; el RX lo ignora porque el header declara la longitud.
+TAIL_PAD_BYTE = 0xAA
+TAIL_PAD_BYTES = 1
+
 # El campo de longitud es de 16 bits, así que un payload mayor no cabe en una
 # trama. El packetizer ya divide los NALU en datagramas mucho más pequeños, así
 # que esto es una red de seguridad, no un límite alcanzable en la práctica.
@@ -58,8 +66,9 @@ def access_code_bytes(access_code_bits: str = DEFAULT_ACCESS_CODE_BITS) -> bytes
 
 
 def build_frame(payload: bytes,
-                access_code_bits: str = DEFAULT_ACCESS_CODE_BITS) -> bytes:
-    """Devuelve cabecera + payload, listo para handed a gmsk_mod.
+                access_code_bits: str = DEFAULT_ACCESS_CODE_BITS,
+                tail_pad: int = TAIL_PAD_BYTES) -> bytes:
+    """Devuelve cabecera + payload + relleno de cola, listo para gmsk_mod.
 
     El RX espera el access code, luego dos campos de 16 bits con la longitud
     del payload, luego el payload. Al revés que un simple prefijo de longitud,
@@ -72,12 +81,13 @@ def build_frame(payload: bytes,
             f"({MAX_PAYLOAD} B máx.)")
     prefix = access_code_bytes(access_code_bits)
     length_field = struct.pack(">H", len(payload))
-    return prefix + length_field + length_field + bytes(payload)
+    return (prefix + length_field + length_field + bytes(payload)
+            + bytes([TAIL_PAD_BYTE]) * tail_pad)
 
 
 def frame_overhead() -> int:
-    """Bytes que cada trama añade al payload."""
-    return HEADER_NBYTES
+    """Bytes que cada trama añade al payload (cabecera + relleno de cola)."""
+    return HEADER_NBYTES + TAIL_PAD_BYTES
 
 
 def strip_frame_header(data: bytes,
