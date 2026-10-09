@@ -25,6 +25,10 @@ from radio.loopback_dsp import build, pmt_blob
 from radio.framing import build_frame
 
 
+# Lo único que se perdona: la última trama, que el demodulador cierra con la siguiente.
+MAX_COLA_PERDIDA = 1
+
+
 def expected_sequence(count: int, start: int = 0) -> bytes:
     """La secuencia que tx_byte.py manda: contador de 8 bits que da la vuelta."""
     return bytes((start + i) & 0xFF for i in range(count))
@@ -34,7 +38,9 @@ def analyse(sent: bytes, received: bytes) -> dict:
     """Compara la secuencia enviada con la recibida.
 
     La cola se pierde: el demodulador necesita los bits de la trama siguiente
-    para cerrar el último byte. Tolera perder la última trama, pero nada más.
+    para cerrar el último byte. Tolera perder la última trama, pero nada más:
+    una captura vacía (pérdida total) o con huecos largos NO es válida, aunque
+    técnicamente sea un prefijo de lo enviado.
     """
     exacto = received == sent
     prefijo = sent.startswith(received)
@@ -48,6 +54,7 @@ def analyse(sent: bytes, received: bytes) -> dict:
         "prefijo": prefijo,
         "en_orden": en_orden,
         "perdidos": perdidos,
+        "cola_aceptable": bool(received) and prefijo and perdidos <= MAX_COLA_PERDIDA,
         "len_enviado": len(sent),
         "len_recibido": len(received),
     }
@@ -121,7 +128,7 @@ def main(argv=None):
     if result["exacto"]:
         print(f"OK: los {args.bytes} bytes vuelven intactos y en orden")
         return 0
-    if result["prefijo"] and result["en_orden"]:
+    if result["cola_aceptable"] and result["en_orden"]:
         print(f"OK con cola truncada: faltan {result['perdidos']} byte(s) al "
               f"final (esperado: el demodulador cierra con la trama siguiente)")
         return 0
