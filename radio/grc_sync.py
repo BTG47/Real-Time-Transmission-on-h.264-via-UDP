@@ -6,8 +6,9 @@ para generar el ``.py``, así que este módulo los reescribe en el sitio: con
 ``radio/run_radio.py`` no hace falta editar el .grc a mano ni acordarse de
 recompilar.
 
-Solo se tocan los parámetros del bloque de radio y el ``samples_per_symbol`` del
-bloque GMSK (que se deriva de ``sample_rate / SYMBOL_RATE``). El resto del archivo
+Solo se tocan los parámetros del bloque de radio, el ``samples_per_symbol`` del
+bloque GMSK (que se deriva de ``sample_rate / SYMBOL_RATE``) y, si el .grc lo lleva,
+la tasa/corte/transición del filtro de canal del RX. El resto del archivo
 se preserva byte a byte: el parche es textual, así que GNU Radio Companion puede
 seguir abriendo y guardando los .grc sin reformatearlos.
 """
@@ -143,6 +144,14 @@ def _sps_value(mode, params):
     return radio_modes.gmsk_sps(params["sample_rate"])
 
 
+def _filter_block_id(text):
+    """id del filtro de canal del .grc, o None si ese flowgraph no lo lleva."""
+    for _match, block_type, block_id in _blocks_with_offsets(text):
+        if block_type == radio_modes.CHANNEL_FILTER_BLOCK:
+            return block_id
+    return None
+
+
 def sync_flowgraph(path, mode, direction, params=None):
     """Alinea un .grc con RADIO_PARAMS. Devuelve True si el archivo cambió.
 
@@ -161,7 +170,11 @@ def sync_flowgraph(path, mode, direction, params=None):
     gmsk_id = _block_id_by_type(text, radio_modes.GMSK_BLOCK[direction], path.name)
 
     updated = text
-    for block_id, wanted in ((radio_id, rf), (gmsk_id, {"samples_per_symbol": sps})):
+    targets = [(radio_id, rf), (gmsk_id, {"samples_per_symbol": sps})]
+    filter_id = _filter_block_id(text)
+    if filter_id:
+        targets.append((filter_id, radio_modes.channel_filter_params(values["sample_rate"])))
+    for block_id, wanted in targets:
         match = _block_match_by_id(updated, block_id, path.name)
         block_text = match.group(0)
         for key, value in wanted.items():
@@ -189,6 +202,12 @@ def needs_sync(path, mode, direction, params=None):
     for key, value in wanted.items():
         if key not in current or not _numeric_equal(current[key], value):
             return True
+    filter_id = _filter_block_id(path.read_text())
+    if filter_id:
+        filter_now = read_params(path, filter_id)
+        for key, value in radio_modes.channel_filter_params(values["sample_rate"]).items():
+            if key not in filter_now or not _numeric_equal(filter_now[key], value):
+                return True
     return False
 
 

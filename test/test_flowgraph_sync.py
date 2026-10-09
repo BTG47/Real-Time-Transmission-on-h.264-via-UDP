@@ -206,3 +206,32 @@ class TestSpsConsistencia(GrcSyncTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFiltroDeCanalSync(GrcSyncTestCase):
+    """El filtro del RX lleva samp_rate/corte/transición derivados de config.py."""
+
+    def test_channel_filter_params_derivados_de_la_tasa_de_simbolo(self):
+        params = radio_modes.channel_filter_params(8e6, symbol_rate=1e6)
+        self.assertEqual(params, {"samp_rate": 8e6, "cutoff_freq": 750e3, "width": 500e3})
+
+    def test_detecta_el_filtro_desalineado(self):
+        path = self.copy_grc("hackrf", "rx")
+        edited = path.read_text().replace(
+            "<value>7.5e5</value>", "<value>2e6</value>")
+        self.assertNotEqual(edited, path.read_text())
+        path.write_text(edited)
+        self.assertTrue(grc_sync.needs_sync(path, "hackrf", "rx"))
+
+    def test_sync_corrige_el_filtro_cuando_cambia_la_tasa(self):
+        path = self.copy_grc("hackrf", "rx")
+        params = dict(radio_modes.params_for("hackrf"), sample_rate=4e6)
+        self.assertTrue(grc_sync.sync_flowgraph(path, "hackrf", "rx", params))
+        values = grc_sync.read_params(path, grc_sync._filter_block_id(path.read_text()))
+        self.assertEqual(float(values["samp_rate"]), 4e6)
+        self.assertFalse(grc_sync.needs_sync(path, "hackrf", "rx", params))
+
+    def test_tx_no_tiene_filtro_y_no_se_toca(self):
+        path = self.copy_grc("hackrf", "tx")
+        self.assertIsNone(grc_sync._filter_block_id(path.read_text()))
+        self.assertFalse(grc_sync.sync_flowgraph(path, "hackrf", "tx"))

@@ -6,13 +6,14 @@
 #
 # GNU Radio Python Flow Graph
 # Title: BladeRF RX over ZMQ PDU (H.264 via GNU Radio)
-# Description: Reference RX flowgraph: receives GMSK at 2.45 GHz / 20 Msps with a BladeRF via gr-bladeRF, correlates the access code, decodes the burst header (16-bit length), re-packs the payload bits and forwards the PMT PDU (pmt::serialize_str(cons(dict, u8vector))) over ZMQ PUSH bound to tcp://127.0.0.1:5556.
+# Description: Reference RX flowgraph: receives GMSK with a BladeRF via gr-bladeRF, removes DC and filters the channel (~1.5 MHz), correlates the access code, decodes the burst header (16-bit length), re-packs the payload bits and forwards the PMT PDU (pmt::serialize_str(cons(dict, u8vector))) over ZMQ PUSH bound to tcp://127.0.0.1:5556.
 # GNU Radio version: 3.10.12.0
 
 from gnuradio import blocks
 from gnuradio import digital
-from gnuradio import gr
+from gnuradio import filter
 from gnuradio.filter import firdes
+from gnuradio import gr
 from gnuradio.fft import window
 import sys
 import signal
@@ -40,6 +41,15 @@ class rx_bladerf(gr.top_block):
 
         self.zeromq_push_msg_sink_0 = zeromq.push_msg_sink('tcp://127.0.0.1:5556', 100, True)
         self.pdu_tagged_stream_to_pdu_0 = pdu.tagged_stream_to_pdu(gr.types.byte_t, 'packet_len')
+        self.low_pass_filter_0 = filter.fir_filter_ccf(
+            1,
+            firdes.low_pass(
+                1,
+                80e5,
+                7.5e5,
+                5e5,
+                window.WIN_HAMMING,
+                6.76))
         self.digital_gmsk_demod_0 = digital.gmsk_demod(
             samples_per_symbol=8,
             gain_mu=0.175,
@@ -48,7 +58,8 @@ class rx_bladerf(gr.top_block):
             freq_error=0.0,
             verbose=False,log=False)
         self.digital_correlate_access_code_xx_ts_0 = digital.correlate_access_code_bb_ts(digital.packet_utils.default_access_code,
-          0, 'packet_len')
+          4, 'packet_len')
+        self.dc_blocker_xx_0 = filter.dc_blocker_cc(1024, True)
         self.blocks_repack_bits_bb_0 = blocks.repack_bits_bb(1, 8, 'packet_len', False, gr.GR_MSB_FIRST)
         self.bladeRF_source_0 = bladeRF.source(
             args="numchan=" + str(1)
@@ -98,10 +109,12 @@ class rx_bladerf(gr.top_block):
         # Connections
         ##################################################
         self.msg_connect((self.pdu_tagged_stream_to_pdu_0, 'pdus'), (self.zeromq_push_msg_sink_0, 'in'))
-        self.connect((self.bladeRF_source_0, 0), (self.digital_gmsk_demod_0, 0))
+        self.connect((self.bladeRF_source_0, 0), (self.dc_blocker_xx_0, 0))
         self.connect((self.blocks_repack_bits_bb_0, 0), (self.pdu_tagged_stream_to_pdu_0, 0))
+        self.connect((self.dc_blocker_xx_0, 0), (self.low_pass_filter_0, 0))
         self.connect((self.digital_correlate_access_code_xx_ts_0, 0), (self.blocks_repack_bits_bb_0, 0))
         self.connect((self.digital_gmsk_demod_0, 0), (self.digital_correlate_access_code_xx_ts_0, 0))
+        self.connect((self.low_pass_filter_0, 0), (self.digital_gmsk_demod_0, 0))
 
 
 

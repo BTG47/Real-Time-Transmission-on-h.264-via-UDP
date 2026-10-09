@@ -6,13 +6,14 @@
 #
 # GNU Radio Python Flow Graph
 # Title: HackRF RX over ZMQ PDU (H.264 via GNU Radio)
-# Description: RX flowgraph HackRF: recibe GMSK a 2.45 GHz / 20 Msps con un HackRF vía gr-osmosdr, correlaciona el access code, decodifica el header de la ráfaga (longitud de 16 bits), re-empaqueta los bits del payload y reenvía el PDU PMT (pmt::serialize_str(cons(dict, u8vector))) por ZMQ PUSH con bind en tcp://127.0.0.1:5556. Se selecciona con RX_MODE="hackrf" en config.py.
+# Description: RX flowgraph HackRF: recibe GMSK con un HackRF vía gr-osmosdr, quita el DC y filtra el canal (~1,5 MHz), correlaciona el access code, decodifica el header de la ráfaga (longitud de 16 bits), re-empaqueta los bits del payload y reenvía el PDU PMT (pmt::serialize_str(cons(dict, u8vector))) por ZMQ PUSH con bind en tcp://127.0.0.1:5556. Se selecciona con RX_MODE="hackrf" en config.py.
 # GNU Radio version: 3.10.12.0
 
 from gnuradio import blocks
 from gnuradio import digital
-from gnuradio import gr
+from gnuradio import filter
 from gnuradio.filter import firdes
+from gnuradio import gr
 from gnuradio.fft import window
 import sys
 import signal
@@ -55,6 +56,15 @@ class rx_hackrf(gr.top_block):
         self.osmosdr_source_0.set_bb_gain(20, 0)
         self.osmosdr_source_0.set_antenna('', 0)
         self.osmosdr_source_0.set_bandwidth(20e6, 0)
+        self.low_pass_filter_0 = filter.fir_filter_ccf(
+            1,
+            firdes.low_pass(
+                1,
+                80e5,
+                7.5e5,
+                5e5,
+                window.WIN_HAMMING,
+                6.76))
         self.digital_gmsk_demod_0 = digital.gmsk_demod(
             samples_per_symbol=8,
             gain_mu=0.175,
@@ -63,7 +73,8 @@ class rx_hackrf(gr.top_block):
             freq_error=0.0,
             verbose=False,log=False)
         self.digital_correlate_access_code_xx_ts_0 = digital.correlate_access_code_bb_ts(digital.packet_utils.default_access_code,
-          0, 'packet_len')
+          4, 'packet_len')
+        self.dc_blocker_xx_0 = filter.dc_blocker_cc(1024, True)
         self.blocks_repack_bits_bb_0 = blocks.repack_bits_bb(1, 8, 'packet_len', False, gr.GR_MSB_FIRST)
 
 
@@ -72,9 +83,11 @@ class rx_hackrf(gr.top_block):
         ##################################################
         self.msg_connect((self.pdu_tagged_stream_to_pdu_0, 'pdus'), (self.zeromq_push_msg_sink_0, 'in'))
         self.connect((self.blocks_repack_bits_bb_0, 0), (self.pdu_tagged_stream_to_pdu_0, 0))
+        self.connect((self.dc_blocker_xx_0, 0), (self.low_pass_filter_0, 0))
         self.connect((self.digital_correlate_access_code_xx_ts_0, 0), (self.blocks_repack_bits_bb_0, 0))
         self.connect((self.digital_gmsk_demod_0, 0), (self.digital_correlate_access_code_xx_ts_0, 0))
-        self.connect((self.osmosdr_source_0, 0), (self.digital_gmsk_demod_0, 0))
+        self.connect((self.low_pass_filter_0, 0), (self.digital_gmsk_demod_0, 0))
+        self.connect((self.osmosdr_source_0, 0), (self.dc_blocker_xx_0, 0))
 
 
 

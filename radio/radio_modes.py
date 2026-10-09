@@ -89,6 +89,14 @@ MODE_ENV_VAR = {"tx": "RADIO_TX_MODE", "rx": "RADIO_RX_MODE"}
 
 GMSK_BLOCK = {"tx": "digital_gmsk_mod", "rx": "digital_gmsk_demod"}
 
+# Filtro de canal del RX (opcional en el .grc). Sin él, gmsk_demod mete los 8 Msps enteros
+# en el discriminador FM y el ruido de 8 MHz tumba la demodulación (docs/understanding/13).
+# Se deriva de la tasa de símbolo: pasa ±0,75·Rs (la GMSK de BT 0,3 cabe en ~1,5·Rs) con
+# una banda de transición de 0,5·Rs.
+CHANNEL_FILTER_BLOCK = "low_pass_filter"
+CHANNEL_FILTER_CUTOFF_SYMBOLS = 0.75
+CHANNEL_FILTER_WIDTH_SYMBOLS = 0.5
+
 # Parámetros comunes que solo existen en el receptor (no aplican al sink de TX).
 RX_ONLY_PARAMS = frozenset({"dc_offset_mode", "iq_balance_mode"})
 
@@ -229,6 +237,17 @@ def gmsk_sps(sample_rate=None, symbol_rate=None):
             "debe ser un entero >= 1 para que TX y RX compartan la tasa de símbolo"
         )
     return int(sps)
+
+
+def channel_filter_params(sample_rate, symbol_rate=None):
+    """{param .grc: valor} del filtro de canal del RX, derivado de la config."""
+    if symbol_rate is None:
+        symbol_rate = config.SYMBOL_RATE
+    return {
+        "samp_rate": sample_rate,
+        "cutoff_freq": CHANNEL_FILTER_CUTOFF_SYMBOLS * symbol_rate,
+        "width": CHANNEL_FILTER_WIDTH_SYMBOLS * symbol_rate,
+    }
 
 
 def sps_for(mode, params=None):

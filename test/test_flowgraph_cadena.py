@@ -140,7 +140,11 @@ class TestCadenaDelEnlace(unittest.TestCase):
                 root = load_flowgraph(mode, "rx")
                 edges = connections(root)
                 source = radio_block_id(mode, "rx")
-                self.assertIn((source, "0", "digital_gmsk_demod_0", "0"), edges)
+                # radio -> quitar DC -> filtro de canal -> demodulador: sin el filtro el
+                # discriminador FM recibe los 8 MHz de ruido (docs/understanding/13).
+                self.assertIn((source, "0", "dc_blocker_xx_0", "0"), edges)
+                self.assertIn(("dc_blocker_xx_0", "0", "low_pass_filter_0", "0"), edges)
+                self.assertIn(("low_pass_filter_0", "0", "digital_gmsk_demod_0", "0"), edges)
                 self.assertIn(("digital_gmsk_demod_0", "0",
                                "digital_correlate_access_code_xx_ts_0", "0"), edges)
                 self.assertIn(("digital_correlate_access_code_xx_ts_0", "0",
@@ -161,6 +165,44 @@ class TestCadenaDelEnlace(unittest.TestCase):
                                            "digital_gmsk_demod_0"
                                            )["samples_per_symbol"]
                     self.assertEqual(float(tx_rate), float(rx_rate))
+
+
+class TestFiltroDeCanalRx(unittest.TestCase):
+    """El filtro de canal y el umbral del correlador son lo que hace aguantar el aire."""
+
+    def test_el_filtro_sigue_la_config(self):
+        expected = radio_modes.channel_filter_params(
+            radio_modes.params_for(radio_modes.MODES[0])["sample_rate"])
+        for mode in radio_modes.MODES:
+            with self.subTest(modo=mode):
+                values = param_values(load_flowgraph(mode, "rx"), "low_pass_filter_0")
+                for key, wanted in expected.items():
+                    self.assertEqual(float(values[key]), float(wanted), key)
+                self.assertEqual(values["type"], "fir_filter_ccf")
+
+    def test_el_filtro_deja_pasar_la_gmsk_y_corta_el_resto(self):
+        # Con 1 Msym/s, la GMSK de BT 0,3 ocupa ~1,5 MHz: el corte tiene que quedar
+        # entre medio símbolo y dos símbolos, y por debajo de Fs/2.
+        import config
+        symbol = config.SYMBOL_RATE
+        for mode in radio_modes.MODES:
+            with self.subTest(modo=mode):
+                values = param_values(load_flowgraph(mode, "rx"), "low_pass_filter_0")
+                cutoff = float(values["cutoff_freq"])
+                self.assertGreaterEqual(cutoff, 0.5 * symbol)
+                self.assertLessEqual(cutoff, 2 * symbol)
+                self.assertLess(cutoff + float(values["width"]), float(values["samp_rate"]) / 2)
+
+    def test_el_correlator_tolera_errores_de_bit(self):
+        # Con umbral 0 hacen falta 64 bits exactos y a SNR modesto se pierde la mayoría
+        # de las tramas. El techo evita que un umbral enorme dispare falsos positivos.
+        for mode in radio_modes.MODES:
+            with self.subTest(modo=mode):
+                threshold = int(param_values(
+                    load_flowgraph(mode, "rx"),
+                    "digital_correlate_access_code_xx_ts_0")["threshold"])
+                self.assertGreaterEqual(threshold, 1)
+                self.assertLessEqual(threshold, 8)
 
 
 class TestAccessCodeCoincide(unittest.TestCase):
