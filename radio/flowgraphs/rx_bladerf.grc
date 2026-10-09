@@ -92,7 +92,7 @@
     </param>
     <param>
       <key>sample_rate</key>
-      <value>20e6</value>
+      <value>80e5</value>
     </param>
     <param>
       <key>freq</key>

@@ -84,7 +84,7 @@ class rx_bladerf(gr.top_block):
 
 
         )
-        self.bladeRF_source_0.set_sample_rate(20e6)
+        self.bladeRF_source_0.set_sample_rate(80e5)
         self.bladeRF_source_0.set_center_freq(2.45e9,0)
         self.bladeRF_source_0.set_bandwidth(20e6,0)
         self.bladeRF_source_0.set_dc_offset_mode(2, 0)

@@ -44,7 +44,7 @@ class rx_hackrf(gr.top_block):
             args="numchan=" + str(1) + " " + 'hackrf=0'
         )
         self.osmosdr_source_0.set_time_unknown_pps(osmosdr.time_spec_t())
-        self.osmosdr_source_0.set_sample_rate(20e6)
+        self.osmosdr_source_0.set_sample_rate(80e5)
         self.osmosdr_source_0.set_center_freq(2.45e9, 0)
         self.osmosdr_source_0.set_freq_corr(0, 0)
         self.osmosdr_source_0.set_dc_offset_mode(0, 0)

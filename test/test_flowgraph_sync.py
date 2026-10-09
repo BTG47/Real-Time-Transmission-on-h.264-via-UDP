@@ -112,7 +112,7 @@ class TestSyncFlowgraph(GrcSyncTestCase):
 
     def test_recalcula_sps_si_cambia_la_tasa_de_muestreo(self):
         path = self.copy_grc("hackrf", "tx")
-        params = dict(config.RADIO_PARAMS["hackrf"], sample_rate=10e6)
+        params = dict(config.RADIO_PARAMS["hackrf"], sample_rate=4e6)
         self.assertTrue(grc_sync.sync_flowgraph(path, "hackrf", "tx", params=params))
 
         gmsk = grc_sync.read_params(path, grc_sync.gmsk_block_id(path, "tx"))
@@ -191,7 +191,7 @@ class TestSpsConsistencia(GrcSyncTestCase):
         with self.assertRaises(ValueError):
             grc_sync.sync_flowgraph(path, "blade", "rx",
                                     params=dict(config.RADIO_PARAMS["blade"],
-                                                sample_rate=3e6))
+                                                sample_rate=3.5e6))
         self.assertEqual(path.read_text(), before)
 
     def test_todos_los_modos_terminan_con_sps_entero(self):

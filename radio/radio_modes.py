@@ -70,12 +70,16 @@ MODE_PARAM_NAMES = {
             "freq": "freq0",
             "bandwidth": "bw0",
             "gain": "gain0",
+            "if_gain": "if_gain0",
+            "bb_gain": "bb_gain0",
         },
         "rx": {
             "sample_rate": "sample_rate",
             "freq": "freq0",
             "bandwidth": "bw0",
             "gain": "gain0",
+            "if_gain": "if_gain0",
+            "bb_gain": "bb_gain0",
         },
     },
 }
@@ -85,8 +89,12 @@ MODE_ENV_VAR = {"tx": "RADIO_TX_MODE", "rx": "RADIO_RX_MODE"}
 
 GMSK_BLOCK = {"tx": "digital_gmsk_mod", "rx": "digital_gmsk_demod"}
 
-# Parámetros comunes que solo existen en el receptor (no apply al sink de TX).
+# Parámetros comunes que solo existen en el receptor (no aplican al sink de TX).
 RX_ONLY_PARAMS = frozenset({"dc_offset_mode", "iq_balance_mode"})
+
+# La HackRF tiene tres etapas (RF/IF/BB); de ellas solo el RF existe en el sink de
+# TX, así que if_gain/bb_gain solo se escriben en el flowgraph de RX.
+HACKRF_RX_STAGE_PARAMS = frozenset({"if_gain", "bb_gain"})
 
 
 class UnsupportedLinkError(ValueError):
@@ -131,9 +139,15 @@ def configured_mode(direction, environ=None):
     return validate_mode(mode)
 
 
-def params_for(mode):
-    """Copia de los parámetros de RF de un modo, validados contra el registry."""
+def params_for(mode, environ=None):
+    """Copia de los parámetros de RF de un modo, validados contra el registry.
+
+    Cualquier clave del modo se puede sobrescribir con una variable de entorno
+    ``RADIO_<MODO>_<CLAVE>`` (p.ej. ``RADIO_BLADE_GAIN=2.5``). Sin variables la
+    copia es idéntica a ``config.RADIO_PARAMS``; el valor tiene que ser un número.
+    """
     validate_mode(mode)
+    environ = os.environ if environ is None else environ
     try:
         params = config.RADIO_PARAMS[mode]
     except KeyError:
@@ -143,7 +157,19 @@ def params_for(mode):
         ) from None
     if not isinstance(params, dict) or not params:
         raise ValueError(f"config.RADIO_PARAMS[{mode!r}] debe ser un dict no vacío")
-    return dict(params)
+    values = dict(params)
+    for key in list(values):
+        env_name = f"RADIO_{mode.upper()}_{key.upper()}"
+        raw = environ.get(env_name)
+        if raw is None:
+            continue
+        try:
+            values[key] = float(raw)
+        except ValueError:
+            raise ValueError(
+                f"{env_name}={raw!r} debe ser un número para sobrescribir {mode}/{key}"
+            ) from None
+    return values
 
 
 def radio_block(mode, direction):
@@ -182,6 +208,9 @@ def grc_params(mode, direction, params=None):
     for key, value in values.items():
         if key in RX_ONLY_PARAMS and direction == "tx":
             # El sink de TX no expone corrección de DC/IQ; se ignora en vez de fallar.
+            continue
+        if mode == "hackrf" and key in HACKRF_RX_STAGE_PARAMS and direction == "tx":
+            # El sink osmosdr de TX de la HackRF no tiene IF/BB; se ignoran.
             continue
         translated[param_name(mode, direction, key)] = value
     return translated

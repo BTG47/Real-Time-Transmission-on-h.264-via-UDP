@@ -102,11 +102,12 @@ class TestConfiguredMode(unittest.TestCase):
 
 
 class TestGmskSps(unittest.TestCase):
-    def test_sps_20msps(self):
-        self.assertEqual(radio_modes.gmsk_sps(20e6), 8)
+    def test_sps_de_la_tasa_por_defecto(self):
+        # 8e6 Msps / 1e6 símbolos = 8 muestras por símbolo
+        self.assertEqual(radio_modes.gmsk_sps(8e6), 8)
 
-    def test_sps_10msps_misma_tasa_de_simbolo(self):
-        self.assertEqual(radio_modes.gmsk_sps(10e6), 4)
+    def test_sps_de_otra_tasa_entera(self):
+        self.assertEqual(radio_modes.gmsk_sps(10e6), 10)
 
     def test_sps_desde_params_de_config(self):
         for mode in radio_modes.MODES:
@@ -125,11 +126,11 @@ class TestGmskSps(unittest.TestCase):
 
     def test_muestra_no_entera_falla(self):
         with self.assertRaises(ValueError):
-            radio_modes.gmsk_sps(3e6)
+            radio_modes.gmsk_sps(3.5e6)
 
     def test_sps_menor_que_uno_falla(self):
         with self.assertRaises(ValueError):
-            radio_modes.gmsk_sps(1e6)
+            radio_modes.gmsk_sps(0.5e6)
 
 
 class TestParamNames(unittest.TestCase):
@@ -142,10 +143,56 @@ class TestParamNames(unittest.TestCase):
         self.assertEqual(radio_modes.param_name("hackrf", "rx", "freq"), "freq0")
         self.assertEqual(radio_modes.param_name("hackrf", "rx", "bandwidth"), "bw0")
 
+    def test_hackrf_expone_las_tres_etapas_de_ganancia(self):
+        # La HackRF tiene RF (LNA), IF (VGA) y BB: el barrido de ganancias las
+        # necesita las tres para llegar al piso real del receptor.
+        self.assertEqual(radio_modes.param_name("hackrf", "rx", "gain"), "gain0")
+        self.assertEqual(radio_modes.param_name("hackrf", "tx", "if_gain"), "if_gain0")
+        self.assertEqual(radio_modes.param_name("hackrf", "rx", "bb_gain"), "bb_gain0")
+
     def test_clave_no_mapeada_falla(self):
         with self.assertRaises(ValueError) as ctx:
-            radio_modes.param_name("hackrf", "tx", "if_gain")
-        self.assertIn("if_gain", str(ctx.exception))
+            radio_modes.param_name("hackrf", "tx", "freq_corr")
+        self.assertIn("freq_corr", str(ctx.exception))
+
+
+class TestEnvParamOverrides(unittest.TestCase):
+    """params_for respeta RADIO_<MODO>_<CLAVE> para barrer ganancias sin editar config."""
+
+    def test_sin_env_params_igual_a_config(self):
+        for mode in radio_modes.MODES:
+            self.assertEqual(radio_modes.params_for(mode), config.RADIO_PARAMS[mode])
+
+    def test_env_override_ganancia_blade(self):
+        with mock.patch.dict(os.environ, {"RADIO_BLADE_GAIN": "2.5"}):
+            self.assertEqual(radio_modes.params_for("blade")["gain"], 2.5)
+
+    def test_env_override_if_gain_blade(self):
+        with mock.patch.dict(os.environ, {"RADIO_BLADE_IF_GAIN": "0"}):
+            self.assertEqual(radio_modes.params_for("blade")["if_gain"], 0)
+
+    def test_env_override_ganancia_hackrf(self):
+        with mock.patch.dict(os.environ, {"RADIO_HACKRF_GAIN": "0"}):
+            self.assertEqual(radio_modes.params_for("hackrf")["gain"], 0)
+
+    def test_env_no_afecta_otras_claves(self):
+        with mock.patch.dict(os.environ, {"RADIO_BLADE_GAIN": "10"}):
+            params = radio_modes.params_for("blade")
+            self.assertEqual(params["gain"], 10)
+            self.assertEqual(params["if_gain"], config.RADIO_PARAMS["blade"]["if_gain"])
+
+    def test_env_con_valor_no_numerico_falla(self):
+        with mock.patch.dict(os.environ, {"RADIO_BLADE_GAIN": "alto"}):
+            with self.assertRaises(ValueError):
+                radio_modes.params_for("blade")
+
+    def test_override_se_aplica_al_grc(self):
+        # El barrido se apoya en que el .grc queda alineado con la env: needs_sync
+        # no debe reportar desalineación cuando la env coincide con lo escrito.
+        env = {"RADIO_BLADE_GAIN": "10"}
+        params = radio_modes.params_for("blade", environ=env)
+        self.assertEqual(params["gain"], 10)
+        self.assertEqual(radio_modes.grc_params("blade", "tx", params=params)["gain0"], 10)
 
 
 class TestNoGnuradioImport(unittest.TestCase):

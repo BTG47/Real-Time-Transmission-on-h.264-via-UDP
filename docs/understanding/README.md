@@ -27,6 +27,7 @@ implementation.
 | [`07_MODULE_GUIDE.md`](07_MODULE_GUIDE.md) | Per-module guide: purpose, responsibilities, callers, inputs/outputs, failures, examples. |
 | [`08_TESTS_AND_EVIDENCE.md`](08_TESTS_AND_EVIDENCE.md) | What the test suite proves and the exact run + results. |
 | [`09_PLAN_VS_IMPLEMENTATION.md`](09_PLAN_VS_IMPLEMENTATION.md) | `PLAN_RADIO_ZMQ.md` vs actual code, classified MATCH/PARTIAL/CHANGED/NOT IMPLEMENTED/CANNOT VERIFY. |
+| [`10_BLADERF_TX_FIX_PLAN.md`](10_BLADERF_TX_FIX_PLAN.md) | Hardware diagnosis: bladeRF TX never reaches the SMA; root-cause analysis and the FW/FPGA flash plan (awaiting approval). |
 | [`SLIDES_HANDOFF.md`](SLIDES_HANDOFF.md) | Distilled source for building a presentation: story, slide sequence, facts, warnings. |
 
 ## Diagrams (`diagrams/`)
