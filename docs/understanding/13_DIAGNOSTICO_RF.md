@@ -116,15 +116,42 @@ Sin mensajes de desbordamiento; causa **sin determinar** (candidatas: ganancia R
 bordes de arranque/parada). Un primer intento quedó invalidado porque el puerto 5556 seguía ocupado por el
 flowgraph anterior: comprobar siempre que el puerto esté libre entre corridas.
 
+## 4c. Fase 1 con la cadena de producción completa (gr-bladeRF ya instalado)
+
+`gr-bladeRF` se compiló con prefijo `/usr` (hace falta `gnuradio-devel`, `volk-devel` y
+`gr-osmosdr-devel` fijados a las versiones instaladas: el COPR trae 3.11/0.2.6 y no coinciden).
+`grcc` regenera `rx_bladerf.py` **idéntico** a la edición a mano.
+
+Ganancia de gr-bladeRF (VERIFIED por lectura, no por RF): `set_gain(g)` fija la ganancia global en
+la misma escala que `bladeRF-cli` (`get_gain` devuelve `g`, el valor por defecto es 56 en ambos);
+`set_if_gain` **no tiene efecto** en la 2.0 micro. El "40" del benchmark equivalía, pues, al "40" del CLI.
+
+`run_phase1.sh 20 0.05` (TX `tx_bladerf` + ZMQ + `tx_byte` → `rx_hackrf` nuevo + `rx_byte`; 2,44 GHz,
+amp OFF, RX IF 32/BB 20, 1 m, overrides por entorno y `bench_gains.py restore` después):
+
+| TX gain | enviados | recibidos | PERDIDA |
+|---|---|---|---|
+| 60 dB | 400 | 318 | 20,50 % |
+| 66 dB | 400 | 315 | 21,25 % |
+
+Primera vez que la cadena real entrega tramas por aire. La pérdida **no baja al subir 6 dB**, así que
+no es de SNR sino sistemática (INFERRED: el sumidero del blade acumula las ráfagas en buffers de 4096
+muestras, y/o la cola retenida de la trama). `coinciden=240` en ambas corridas, un patrón que
+conviene investigar con `RADIO_DEBUG=1`.
+
+Bug del orquestador corregido: `run_phase1.sh` daba a `rx_byte` solo `segundos + 3`, pero `tx_byte`
+arranca ~10 s después que él, así que la ventana se cerraba antes del fin de la transmisión y la
+pérdida salía inflada (50,00 % en la primera corrida; 20,5 % con ventana `segundos + 15`).
+`perdidos_pct` de `rx_byte` (por saltos de secuencia) sobrecuenta con el contador de 8 bits: usar `PERDIDA`.
+
 ## 5. Abierto (no resuelto)
 
 1. **Margen de enlace absoluto.** La portadora recibida queda ≈ 45–50 dB por debajo de lo que
    predice espacio libre + especificación del blade (*INFERRED*: la estimación supone ruido
    térmico y una salida del blade de ≈ +8 dBm). Decide si 2 m y las tasas de vídeo tienen
    margen. La prueba discriminante, aún sin hacer, es la dirección inversa (HackRF TX → blade RX).
-2. **Ganancia del flowgraph del blade.** Que `set_gain`/`set_if_gain` de gr-bladeRF apliquen
-   realmente lo esperado no se pudo comprobar (el módulo no está instalado aquí).
-3. **Entorno TX del blade**: compilar gr-bladeRF o SoapyBladeRF (no están en los repos de Fedora).
+2. **Ganancia del flowgraph del blade:** resuelta por lectura (ver §4c); falta medirla por RF con el flowgraph.
+3. **Suelo de pérdida del ~20 %** con la cadena completa (ver §4c).
 
 ## 6. Cambios propuestos (requieren aprobación; `.grc` es la fuente)
 
