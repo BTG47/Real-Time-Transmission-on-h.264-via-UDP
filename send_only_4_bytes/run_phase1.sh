@@ -30,7 +30,10 @@ else
     PY="python3"
 fi
 
-RX_DURATION="$(awk -v s="$SECONDS_TOTAL" 'BEGIN{printf "%.1f", s+3}')"
+# rx_byte arranca ~10 s antes que tx_byte (2 s + 8 s de espera al flowgraph TX); la ventana
+# tiene que cubrir ese arranque ademas de la transmision completa, o la perdida sale inflada.
+STARTUP_MARGIN=15
+RX_DURATION="$(awk -v s="$SECONDS_TOTAL" -v m="$STARTUP_MARGIN" 'BEGIN{printf "%.1f", s+m}')"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 LOGDIR="$ROOT/send_only_4_bytes/logs/phase1_$STAMP"
 mkdir -p "$LOGDIR"
