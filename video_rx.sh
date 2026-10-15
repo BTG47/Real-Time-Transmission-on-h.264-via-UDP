@@ -36,7 +36,7 @@ PY="${PYTHON:-python3}"
 [ -n "$RADIO" ] && export RADIO_RX_MODE="$RADIO"
 OUT="${OUT:-$ROOT/logs/video_$(date +%Y%m%d_%H%M%S)/rx}"
 
-RECV=("$PY" video_receiver.py --out "$OUT")
+RECV=("$PY" video_receiver.py --out "$OUT" --trace "$OUT/trace.txt")
 [ -n "$SECONDS_ARG" ] && RECV+=(--seconds "$SECONDS_ARG")
 [ "$PLAY" -eq 0 ] && RECV+=(--no-play)
 FLOW=("$PY" radio/run_radio.py --rx)

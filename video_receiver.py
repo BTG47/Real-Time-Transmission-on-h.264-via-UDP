@@ -86,7 +86,7 @@ def make_fec_decoder(m=None):
 
 def run_receiver(rx, sink, *, stats=None, reassembler=None, stop=None, seconds=None,
                  report_every=5.0, clock=time.monotonic, out=sys.stdout, fec=None,
-                 reorder=None):
+                 reorder=None, trace=None):
     """Bucle de recepción hasta `stop` o `seconds`. Un timeout del socket no lo termina.
 
     Con `fec` (FecDecoder) los paquetes llegan envueltos y los perdidos se reconstruyen con
@@ -105,12 +105,16 @@ def run_receiver(rx, sink, *, stats=None, reassembler=None, stop=None, seconds=N
             stats.nalu(nalu_type(nalu))
             sink.write(nalu)
 
-    def accept(datagram):
+    def accept(datagram, recovered=False):
         try:
             header, payload = parse_datagram(datagram)
         except ValueError:
             stats.bad_datagram()
             return
+        if trace is not None:
+            # Una línea por datagrama: para ver cuándo y cómo se pierden (--trace).
+            trace.write(f"{clock() - started:.4f} {header.packet_sequence} {header.nal_type} "
+                        f"{len(payload)} {int(recovered)}\n")
         if not stats.packet(header, len(payload)):
             return
         if reorder is None:
@@ -136,8 +140,14 @@ def run_receiver(rx, sink, *, stats=None, reassembler=None, stop=None, seconds=N
         wire = rx.recv_timeout()
         if wire is None:
             continue
-        for datagram in (fec.push(wire) if fec is not None else [wire]):
-            accept(datagram)
+        if fec is None:
+            accept(wire)
+            continue
+        before = fec.recovered
+        delivered = fec.push(wire)
+        fresh = len(delivered) - (fec.recovered - before)
+        for number, datagram in enumerate(delivered):
+            accept(datagram, recovered=number >= fresh)
     if reorder is not None:
         for item in reorder.flush():
             deliver(*item)
@@ -150,6 +160,7 @@ def parse_args(argv=None):
     parser.add_argument("--seconds", type=float, help="duración (por defecto, hasta Ctrl+C)")
     parser.add_argument("--out", help="directorio para received.h264 y rx_stats.json")
     parser.add_argument("--no-play", action="store_true", help="no abrir ffplay")
+    parser.add_argument("--trace", help="archivo con una línea por datagrama (t seq tipo bytes recuperado)")
     return parser.parse_args(argv)
 
 
@@ -173,9 +184,12 @@ def main(argv=None):
     # El orquestador espera esta línea para arrancar el TX (escuchar primero).
     print("RX_LISTO escuchando el enlace de radio", flush=True)
     try:
+        trace = open(args.trace, "w") if args.trace else None
         stats, reassembler = run_receiver(rx, sink, stop=stop, seconds=args.seconds,
-                                          fec=fec, reorder=reorder)
+                                          fec=fec, reorder=reorder, trace=trace)
     finally:
+        if args.trace and trace is not None:
+            trace.close()
         sink.close()
         counters = link_counters(rx, fec, reorder)
         rx.close()
