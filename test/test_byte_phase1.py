@@ -12,7 +12,7 @@ Son tres cosas las que hay que poder probar sin hardware:
 
 import unittest
 
-from radio.framing import ACCESS_CODE_NBYTES, build_frame, strip_frame_header
+from radio.framing import ACCESS_CODE_NBYTES, PREAMBLE_NBYTES, access_code_bytes, deframe
 from radio.pmt_codec import decode_pdu_data
 from send_only_4_bytes.rx_byte import ByteSequence
 from send_only_4_bytes.tx_byte import expected_count, loop
@@ -242,8 +242,9 @@ class TestSendBytes(unittest.TestCase):
         transport.send_bytes(b"\x2a")
         pdu = decode_pdu_data(sock.sent[0])
         # El access code tiene que estar delante: sin él el correlator no dispara.
-        self.assertEqual(pdu[:ACCESS_CODE_NBYTES], build_frame(b"")[0:ACCESS_CODE_NBYTES])
-        self.assertEqual(strip_frame_header(pdu), b"\x2a")
+        self.assertEqual(pdu[PREAMBLE_NBYTES:PREAMBLE_NBYTES + ACCESS_CODE_NBYTES],
+                         access_code_bytes())
+        self.assertEqual(deframe(pdu), b"\x2a")
 
     def test_udp_y_radio_entienden_por_lo_mismo(self):
         """El payload que recibe el RX tiene que ser el byte original en las dos rutas."""
@@ -252,7 +253,7 @@ class TestSendBytes(unittest.TestCase):
         sock = FakeZmqSocket()
         radio = ZMQPduTransport(socket=sock, context=FakeZmqContext())
         radio.send_bytes(b"\x7f")
-        self.assertEqual(strip_frame_header(decode_pdu_data(sock.sent[0])), b"\x7f")
+        self.assertEqual(deframe(decode_pdu_data(sock.sent[0])), b"\x7f")
 
         udp = UdpTransport()
         udp.sender_socket.close()         # el socket real no se usa aquí

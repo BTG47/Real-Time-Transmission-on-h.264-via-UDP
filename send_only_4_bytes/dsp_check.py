@@ -72,7 +72,7 @@ def run(count: int, interval: float, settle: float = 0.5, wait: float = 1.5) -> 
     try:
         time.sleep(settle)
         for value in sent:
-            push.send(pmt_blob(build_frame(bytes([value]))))
+            push.send(pmt_blob(build_frame(bytes([value]), crc=False)))
             time.sleep(interval)
         time.sleep(wait)
         received = bytes(sink.data())
@@ -111,7 +111,7 @@ def main(argv=None):
         print(f"hace falta GNU Radio para este chequeo: {error}", file=sys.stderr)
         return 2
 
-    frame_size = len(build_frame(bytes([0])))
+    frame_size = len(build_frame(bytes([0]), crc=False))
     print("payload: 1 byte por trama (contador rodante de 8 bits)")
     print(f"tramas:  {args.bytes}  intervalo: {args.interval:.3f} s")
     print(f"frame:   {frame_size} B por trama "

@@ -38,7 +38,7 @@ def frame_stream(count):
     out = bytearray()
     for index in range(count):
         out += bytes([IDLE_BYTE]) * IDLE_BYTES
-        out += build_frame(bytes([index % 256]), tail_pad=0)
+        out += build_frame(bytes([index % 256]), tail_pad=0, preamble=0, crc=False)
     out += bytes([IDLE_BYTE]) * IDLE_BYTES
     return bytes(out)
 
@@ -67,7 +67,7 @@ def bursty_samples(count, period, pad=0):
     siguiente), sin preámbulo, y el sumidero solo recibe 832 muestras por trama; entre ráfagas
     no hay señal."""
     # `pad` bytes 0xAA tras cada trama: dejan salir la cola del pulso gaussiano de los últimos bits.
-    frames = [build_frame(bytes([i % 256]), tail_pad=0) + bytes([IDLE_BYTE]) * pad for i in range(count)]
+    frames = [build_frame(bytes([i % 256]), tail_pad=0, preamble=0, crc=False) + bytes([IDLE_BYTE]) * pad for i in range(count)]
     stream = modulate(b"".join(frames))
     burst_samples = (13 + pad) * 8 * SPS
     pieces = []
@@ -81,7 +81,7 @@ def cmd_gen(args):
     if args.mode == "idle":
         samples = modulate(frame_stream(args.frames))
     elif args.mode == "contiguous":
-        samples = modulate(b"".join(build_frame(bytes([i % 256]), tail_pad=0) for i in range(args.frames)))
+        samples = modulate(b"".join(build_frame(bytes([i % 256]), tail_pad=0, preamble=0, crc=False) for i in range(args.frames)))
     else:
         samples = bursty_samples(args.frames, PERIOD_SAMPLES["bursty"], args.pad)
     # Se recorta a un múltiplo de 8 muestras para que el bucle del bladeRF no meta saltos de fase.

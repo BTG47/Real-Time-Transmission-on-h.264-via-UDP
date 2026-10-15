@@ -28,7 +28,7 @@ from radio import zmq_pdu_transport
 from radio.zmq_pdu_receiver import ZMQPduReceiver
 from radio.zmq_pdu_transport import ZMQPduTransport, NoPeerError
 from synthetic_video_source import SyntheticVideoSource
-from radio.framing import strip_frame_header
+from radio.framing import deframe
 from transport.datagram import parse_datagram
 
 
@@ -72,7 +72,7 @@ class TestSinteticoPorZMQ(unittest.TestCase):
         # TCP y no inproc: has_peer() consulta ZMQ_EVENTS, que en inproc no
         # refleja al PULL conectado. El transporte real va por TCP.
         endpoint = "tcp://127.0.0.1:5594"
-        rx = ZMQPduReceiver(endpoint=endpoint, connect=True, rcvtimeo_ms=1000)
+        rx = ZMQPduReceiver(endpoint=endpoint, connect=True, rcvtimeo_ms=1000, unframe=deframe)
         tx = ZMQPduTransport(endpoint=endpoint, bind=True)
 
         stop = threading.Event()
@@ -89,8 +89,8 @@ class TestSinteticoPorZMQ(unittest.TestCase):
         try:
             while time.monotonic() < deadline and len(received) < len(expected):
                 # El RX real quita la cabecera de RF en el flowgraph
-                # (correlator + repack_bits), así que aquí también.
-                datagram = strip_frame_header(rx.recv_timeout())
+                # (correlator + repack_bits); aquí lo hace unframe=deframe.
+                datagram = rx.recv_timeout()
                 if datagram is not None:
                     header, payload = parse_datagram(datagram)
                     received.append((header.nal_type, payload))
@@ -123,7 +123,7 @@ class TestSinteticoPorZMQ(unittest.TestCase):
 
     def test_tx_con_destino_no_reporta_sin_destino(self):
         rx = ZMQPduReceiver(endpoint="tcp://127.0.0.1:5598", connect=True,
-                            rcvtimeo_ms=1000)
+                            rcvtimeo_ms=1000, unframe=deframe)
         tx = ZMQPduTransport(endpoint="tcp://127.0.0.1:5598", bind=True)
         try:
             tx.send_packet(self.PACKET)
@@ -139,7 +139,7 @@ class TestSinteticoPorZMQ(unittest.TestCase):
         try:
             self.assertFalse(tx.has_peer())
             rx = ZMQPduReceiver(endpoint="tcp://127.0.0.1:5596", connect=True,
-                                rcvtimeo_ms=500)
+                                rcvtimeo_ms=500, unframe=deframe)
             try:
                 deadline = time.monotonic() + 3.0
                 while time.monotonic() < deadline and not tx.has_peer():

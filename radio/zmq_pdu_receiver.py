@@ -7,13 +7,19 @@ from typing import Callable, Optional
 from packets.reassembler import Reassembler
 from transport.datagram import parse_datagram
 from radio.pmt_codec import decode_pdu_data, PmtDecodeError
+from radio.framing import FecError, FramingError, decode_body
 from radio.config_radio import ZMQ_RX_ENDPOINT, ZMQ_RX_CONNECT, ZMQ_RCVTIMEO_MS
 from radio.debug_log import DebugReporter
 
 TIMEOUT_EXCEPTION = getattr(zmq, "Again", TimeoutError)
 
 class ZMQPduReceiver:
-    def __init__(self, endpoint=None, context=None, socket=None, connect=None, rcvtimeo_ms=None, reporter=None):
+    def __init__(self, endpoint=None, context=None, socket=None, connect=None, rcvtimeo_ms=None, reporter=None,
+                 unframe=decode_body):
+        # `unframe` convierte lo que entrega el flowgraph de RX (payload + CRC +
+        # paridad RS) en el payload. Las pruebas sin radio, que reciben la trama entera del TX,
+        # pasan radio.framing.deframe.
+        self._unframe = unframe
         self._owns_socket = socket is None
         self._owns_context = context is None
         self._context = context if context is not None else zmq.Context()
@@ -50,6 +56,14 @@ class ZMQPduReceiver:
             except PmtDecodeError as error:
                 self.debug.incr("no_pmt")
                 self.debug.note(f"no_pmt: {error}")
+                continue
+            try:
+                datagram = self._unframe(datagram)
+            except FramingError as error:
+                # Trama que ni el RS corrige o con CRC malo: se cuenta y se descarta,
+                # el vídeo nunca ve bytes corruptos.
+                self.debug.incr("fec_fail" if isinstance(error, FecError) else "crc_fail")
+                self.debug.note(f"trama descartada: {error}")
                 continue
             self.debug.incr("validas")
             self.debug.incr("bytes", len(datagram))

@@ -9,7 +9,7 @@ except ImportError:
 from packets.packetizer import NALUPacket
 from packets.priority_classifier import Priority
 from radio.pmt_codec import decode_pdu_data, encode_u8vector_pdu
-from radio.framing import build_frame, strip_frame_header
+from radio.framing import build_frame, deframe
 from transport.datagram import build_datagram
 from radio import zmq_pdu_transport
 from radio.zmq_pdu_transport import ZMQPduTransport
@@ -72,7 +72,7 @@ class TestZMQPduTransport(unittest.TestCase):
         datagram = build_datagram(packet)
         frame = decode_pdu_data(fake.sent[0])
         self.assertEqual(frame, build_frame(datagram))
-        self.assertEqual(strip_frame_header(frame), datagram)
+        self.assertEqual(deframe(frame), datagram)
 
     def test_datagrama_demasiado_grande_levanta(self):
         fake = FakeSocket()

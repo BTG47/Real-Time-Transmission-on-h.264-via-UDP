@@ -32,6 +32,12 @@ RX_MODE = "hackrf"
 # gr-osmosdr/lib/hackrf/hackrf_source_c.cc).
 SYMBOL_RATE = 1e6
 
+# FEC de la trama de radio (radio/framing.py): bytes de paridad Reed-Solomon por bloque de
+# 255 (corrige hasta LINK_FEC_NSYM/2 bytes erróneos por bloque). 0 = sin FEC. Los dos
+# extremos del enlace tienen que usar el mismo valor. Requiere python3-reedsolo.
+# Medido 2026-10-14: sin FEC, ~3-7 % de tramas de 200 B con 1-5 bits erróneos (doc 14).
+LINK_FEC_NSYM = 16
+
 # Parámetros de RF por dispositivo. Solo se sincronizan al flowgraph las claves que
 # aparecen aquí (ver MODE_PARAM_NAMES en radio/radio_modes.py):
 #   blade  -> gr-bladeRF  (gain0 + if_gain0, corrección de DC/IQ solo en RX)
