@@ -125,17 +125,20 @@ def load_capture(path, fmt, skip=100_000):
     return (raw[0:2 * n:2] + 1j * raw[1:2 * n:2])[skip:].astype(np.complex64)
 
 
-def grc_chain(iq, rate, dc_length=1024, cutoff=750e3, transition=500e3):
-    """Los mismos bloques que lleva rx_hackrf.grc antes de gmsk_demod (DC blocker + LPF de canal)."""
+def grc_chain(iq, rate, dc_alpha=1.0 / 16384, cutoff=750e3, transition=500e3):
+    """Los mismos bloques que lleva rx_*.grc antes de gmsk_demod: x - IIR(x) (quita el DC) + LPF de canal."""
     from gnuradio import blocks, filter as gr_filter, gr
     from gnuradio.filter import firdes
 
     source = blocks.vector_source_c(iq.tolist(), False)
-    dc = gr_filter.dc_blocker_cc(dc_length, True)
+    estimate = gr_filter.single_pole_iir_filter_cc(dc_alpha)
+    remove = blocks.sub_cc()
     lpf = gr_filter.fir_filter_ccf(1, firdes.low_pass(1.0, rate, cutoff, transition))
     sink = blocks.vector_sink_c()
     top = gr.top_block("l1_grc_chain")
-    top.connect(source, dc, lpf, sink)
+    top.connect(source, (remove, 0))
+    top.connect(source, estimate, (remove, 1))
+    top.connect(remove, lpf, sink)
     top.run()
     return np.array(sink.data(), dtype=np.complex64)
 

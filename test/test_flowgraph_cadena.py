@@ -68,24 +68,22 @@ class TestSinMuxRedundante(unittest.TestCase):
                 root = load_flowgraph(mode, "tx")
                 self.assertNotIn("blocks_tagged_stream_mux", block_keys(root))
 
-    def test_el_tx_conecta_el_pdu_directo_al_modulador(self):
+    def test_el_tx_conecta_el_idle_fill_directo_al_modulador(self):
         for mode in radio_modes.MODES:
             with self.subTest(modo=mode):
                 root = load_flowgraph(mode, "tx")
                 edges = connections(root)
-                self.assertIn(("pdu_pdu_to_tagged_stream_0", "0",
-                               "digital_gmsk_mod_0", "0"), edges)
+                self.assertIn(("idle_fill_0", "0", "digital_gmsk_mod_0", "0"), edges)
 
-    def test_el_tx_tiene_una_sola_salida_del_pdu_to_tagged_stream(self):
+    def test_el_tx_tiene_una_sola_salida_del_idle_fill(self):
         for mode in radio_modes.MODES:
             with self.subTest(modo=mode):
                 root = load_flowgraph(mode, "tx")
-                outs = [edge for edge in connections(root)
-                        if edge[0] == "pdu_pdu_to_tagged_stream_0"]
+                outs = [edge for edge in connections(root) if edge[0] == "idle_fill_0"]
                 self.assertEqual(
                     [edge[2] for edge in outs],
                     ["digital_gmsk_mod_0"],
-                    "el PDU debe ir solo al modulador, no también a un mux")
+                    "las tramas deben ir solo al modulador, no también a un mux")
 
 
 class TestSinProtocolFormatter(unittest.TestCase):
@@ -128,9 +126,8 @@ class TestCadenaDelEnlace(unittest.TestCase):
                 root = load_flowgraph(mode, "tx")
                 edges = connections(root)
                 self.assertIn(("zeromq_pull_msg_source_0", "out",
-                               "pdu_pdu_to_tagged_stream_0", "pdus"), edges)
-                self.assertIn(("pdu_pdu_to_tagged_stream_0", "0",
-                               "digital_gmsk_mod_0", "0"), edges)
+                               "idle_fill_0", "pdus"), edges)
+                self.assertIn(("idle_fill_0", "0", "digital_gmsk_mod_0", "0"), edges)
                 sink = radio_block_id(mode, "tx")
                 self.assertIn(("digital_gmsk_mod_0", "0", sink, "0"), edges)
 
@@ -142,8 +139,12 @@ class TestCadenaDelEnlace(unittest.TestCase):
                 source = radio_block_id(mode, "rx")
                 # radio -> quitar DC -> filtro de canal -> demodulador: sin el filtro el
                 # discriminador FM recibe los 8 MHz de ruido (docs/understanding/13).
-                self.assertIn((source, "0", "dc_blocker_xx_0", "0"), edges)
-                self.assertIn(("dc_blocker_xx_0", "0", "low_pass_filter_0", "0"), edges)
+                # DC: x - IIR(x). El dc_blocker_cc largo no llegaba a tiempo real (doc 14).
+                self.assertIn((source, "0", "dc_remove_0", "0"), edges)
+                self.assertIn((source, "0", "dc_estimate_0", "0"), edges)
+                self.assertIn(("dc_estimate_0", "0", "dc_remove_0", "1"), edges)
+                self.assertIn(("dc_remove_0", "0", "low_pass_filter_0", "0"), edges)
+                self.assertNotIn("dc_blocker_xx", block_keys(root))
                 self.assertIn(("low_pass_filter_0", "0", "digital_gmsk_demod_0", "0"), edges)
                 self.assertIn(("digital_gmsk_demod_0", "0",
                                "digital_correlate_access_code_xx_ts_0", "0"), edges)
@@ -254,13 +255,24 @@ class TestGeneradosNoTienenMux(unittest.TestCase):
 class TestGeneradosCoherentesConElGrc(unittest.TestCase):
     """Si el .grc y el .py no coinciden, se está ejecutando el flowgraph viejo."""
 
-    def test_el_generado_del_tx_conecta_el_pdu_al_modulador(self):
+    def test_el_generado_del_tx_conecta_el_idle_fill_al_modulador(self):
         for mode in radio_modes.MODES:
             with self.subTest(modo=mode):
                 text = Path(radio_modes.generated_path(mode, "tx")).read_text()
                 self.assertIn(
-                    "self.connect((self.pdu_pdu_to_tagged_stream_0, 0), "
+                    "self.connect((self.idle_fill_0, 0), "
                     "(self.digital_gmsk_mod_0, 0))", text)
+                self.assertIn("self.idle_fill_0.set_max_output_buffer(4096)", text)
+
+    def test_el_generado_del_idle_fill_es_el_modulo_del_repo(self):
+        # grcc escribe el código del epy_block junto al .py generado.
+        source = (Path(__file__).resolve().parent.parent / "radio" / "gr_blocks"
+                  / "idle_fill.py").read_text()
+        for mode in radio_modes.MODES:
+            with self.subTest(modo=mode):
+                generated = Path(radio_modes.generated_path(mode, "tx"))
+                epy = generated.with_name(f"{generated.stem}_idle_fill_0.py")
+                self.assertEqual(epy.read_text(), source)
 
 
 if __name__ == "__main__":

@@ -45,23 +45,36 @@ LINK_FEC_NSYM = 16
 #                          IF/BB solo se aplican en RX)
 # Para emparejar TX y RX con distinta tasa de muestreo hay que mantener
 # sample_rate / SYMBOL_RATE igual en ambos extremos; por eso el sps se recalcula solo.
+# Valores para el enlace blade -> hackrf a 1,2 m, medidos el 2026-10-14
+# (docs/understanding/14_VIDEO_RF.md; tramas de 200 B decodificadas de capturas):
+#   - 2,465 GHz: hueco limpio de la banda ISM en el barrido del 2026-10-14 (2432-2455 MHz
+#     ocupado por una WiFi; 2457-2478 MHz en el piso de ruido). A 2,44 GHz la WiFi pisaba
+#     el canal. Repetir el barrido en otro sitio: hackrf_sweep -f 2400:2500.
+#   - blade gain 66: ganancia global de gr-bladeRF (misma escala que bladeRF-cli), el
+#     techo aprobado. A 60 el SNR baja ~6 dB.
+#   - hackrf gain 14: el "RF" de osmosdr es el amplificador (solo 0|14). Encendido sube el
+#     SNR ~5 dB: amp OFF/LNA 32/VGA 20 = 41 % de tramas OK; amp ON/LNA 16/VGA 30 = 96,7 %.
+#     Peor caso en la entrada a 1,2 m: ~-17 dBm con amp, bajo el límite de -5 dBm.
+#   - IF (LNA) 0-40 en pasos de 8: 16. Con 24 hay compresión (80 %). BB (VGA) 0-62 paso 2: 30.
+#   - hackrf bandwidth 3,5 MHz: filtro analógico antialias. A 20 MHz con 8 Msps se pliega
+#     la WiFi de ±4-10 MHz dentro del canal (87 % frente a 97 % de tramas OK, misma señal).
 RADIO_PARAMS = {
     "blade": {
         "sample_rate": 8e6,
-        "freq": 2.45e9,
+        "freq": 2.465e9,
         "bandwidth": 20e6,
-        "gain": 40,
+        "gain": 66,
         "if_gain": 20,
         "dc_offset_mode": 2,
         "iq_balance_mode": 2,
     },
     "hackrf": {
         "sample_rate": 8e6,
-        "freq": 2.45e9,
-        "bandwidth": 20e6,
-        "gain": 40,
-        "if_gain": 20,
-        "bb_gain": 20,
+        "freq": 2.465e9,
+        "bandwidth": 3.5e6,
+        "gain": 14,
+        "if_gain": 16,
+        "bb_gain": 30,
     },
 }
 

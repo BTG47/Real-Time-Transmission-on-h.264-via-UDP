@@ -88,7 +88,9 @@ class TestNeedsSync(GrcSyncTestCase):
 
     def test_detecta_sample_rate_editada_a_mano(self):
         path = self.copy_grc("hackrf", "rx")
-        text = path.read_text().replace("<value>20e6</value>", "<value>10e6</value>")
+        current = grc_sync.format_value(config.RADIO_PARAMS["hackrf"]["bandwidth"])
+        text = path.read_text().replace(f"<value>{current}</value>", "<value>10e6</value>")
+        self.assertNotEqual(text, path.read_text())
         path.write_text(text)
         self.assertTrue(grc_sync.needs_sync(path, "hackrf", "rx"))
 
@@ -108,7 +110,7 @@ class TestSyncFlowgraph(GrcSyncTestCase):
         self.assertEqual(float(written["freq0"]), 2.4e9)
         self.assertEqual(float(written["gain0"]), 25.0)
         # Lo que no se tocó sigue igual.
-        self.assertEqual(float(written["bw0"]), 20e6)
+        self.assertEqual(float(written["bw0"]), config.RADIO_PARAMS["hackrf"]["bandwidth"])
 
     def test_recalcula_sps_si_cambia_la_tasa_de_muestreo(self):
         path = self.copy_grc("hackrf", "tx")
@@ -168,12 +170,16 @@ class TestSyncFlowgraph(GrcSyncTestCase):
                     self.assertEqual(float(block[key]), 2.46e9)
 
     def test_no_reescribe_un_valor_equivalente_con_otro_formato(self):
-        # "2.0e7" y "20e6" son el mismo número: el .grc debe quedarse como está.
+        # "3500000.0" y "3.5e6" son el mismo número: el .grc debe quedarse como está.
         path = self.copy_grc("hackrf", "tx")
-        text = path.read_text().replace("<value>20e6</value>", "<value>2.0e7</value>")
+        bandwidth = config.RADIO_PARAMS["hackrf"]["bandwidth"]
+        current = grc_sync.format_value(bandwidth)
+        other = repr(float(bandwidth))
+        self.assertNotEqual(current, other)
+        text = path.read_text().replace(f"<value>{current}</value>", f"<value>{other}</value>")
         path.write_text(text)
         self.assertFalse(grc_sync.sync_flowgraph(path, "hackrf", "tx"))
-        self.assertIn("<value>2.0e7</value>", path.read_text())
+        self.assertIn(f"<value>{other}</value>", path.read_text())
 
     def test_ignora_params_solo_rx_en_tx(self):
         path = self.copy_grc("blade", "tx")
@@ -235,3 +241,39 @@ class TestFiltroDeCanalSync(GrcSyncTestCase):
         path = self.copy_grc("hackrf", "tx")
         self.assertIsNone(grc_sync._filter_block_id(path.read_text()))
         self.assertFalse(grc_sync.sync_flowgraph(path, "hackrf", "tx"))
+
+
+class TestIdleFillEmbebido(GrcSyncTestCase):
+    """El epy_block de los TX lleva una copia de radio/gr_blocks/idle_fill.py."""
+
+    def test_los_tx_llevan_el_codigo_del_modulo(self):
+        for mode in radio_modes.MODES:
+            with self.subTest(mode=mode):
+                path = radio_modes.flowgraph_path(mode, "tx")
+                text = path.read_text()
+                block_id = grc_sync._epy_block_id(text)
+                self.assertEqual(block_id, "idle_fill_0")
+                self.assertEqual(grc_sync._epy_source_in(text, block_id, path.name),
+                                 grc_sync.idle_fill_source())
+
+    def test_los_rx_no_llevan_idle_fill(self):
+        for mode in radio_modes.MODES:
+            with self.subTest(mode=mode):
+                text = radio_modes.flowgraph_path(mode, "rx").read_text()
+                self.assertIsNone(grc_sync._epy_block_id(text))
+
+    def test_detecta_y_corrige_un_codigo_desalineado(self):
+        path = self.copy_grc("blade", "tx")
+        path.write_text(path.read_text().replace("max_queue=32", "max_queue=99", 1))
+        self.assertTrue(grc_sync.needs_sync(path, "blade", "tx"))
+        self.assertTrue(grc_sync.sync_flowgraph(path, "blade", "tx"))
+        self.assertFalse(grc_sync.needs_sync(path, "blade", "tx"))
+        text = path.read_text()
+        self.assertEqual(grc_sync._epy_source_in(text, "idle_fill_0", path.name),
+                         grc_sync.idle_fill_source())
+
+    def test_el_codigo_se_guarda_escapado_como_xml(self):
+        import xml.etree.ElementTree as ET
+        for mode in radio_modes.MODES:
+            with self.subTest(mode=mode):
+                ET.parse(radio_modes.flowgraph_path(mode, "tx"))

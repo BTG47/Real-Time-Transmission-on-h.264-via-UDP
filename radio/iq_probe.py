@@ -10,6 +10,7 @@ Ejemplos::
 
     python3 radio/iq_probe.py cap.bin --rate 8e6 --tone 1e6
     python3 radio/iq_probe.py cap.bin --rate 8e6 --tone 1e6 --off baseline.bin
+    python3 radio/iq_probe.py gmsk.bin --band 1.5e6 --off baseline.bin   # SNR del TX continuo
 """
 
 import argparse
@@ -58,7 +59,16 @@ def band_power_db(freqs, spectrum, center, width):
     return db(spectrum[mask].sum()) if mask.any() else float("-inf")
 
 
-def analyse(iq, rate, tone=None, tone_width=20e3):
+DC_GUARD_HZ = 50e3              # el LO del HackRF: se excluye de la potencia de banda
+
+
+def band_power_no_dc_db(freqs, spectrum, width):
+    """Potencia en ±width/2 alrededor del centro, sin los ±50 kHz del DC."""
+    mask = (np.abs(freqs) <= width / 2) & (np.abs(freqs) > DC_GUARD_HZ)
+    return db(spectrum[mask].sum()) if mask.any() else float("-inf")
+
+
+def analyse(iq, rate, tone=None, tone_width=20e3, band=None):
     power = float(np.mean(np.abs(iq) ** 2))
     dc = complex(iq.mean())
     ac_power = max(power - abs(dc) ** 2, 1e-20)
@@ -87,7 +97,15 @@ def analyse(iq, rate, tone=None, tone_width=20e3):
         bin_hz = rate / len(freqs)
         noise_db = result["noise_floor_dbfs_per_bin"] + 10 * np.log10(1.5e6 / bin_hz)
         result["snr_1p5mhz_db"] = result["tone_band_dbfs"] - noise_db
+    if band is not None:
+        result["band_dbfs"] = band_power_no_dc_db(freqs, spectrum, band)
     return result
+
+
+def band_snr_db(on_dbfs, off_dbfs):
+    """SNR de una señal ancha (GMSK continua) a partir de la banda con y sin TX."""
+    on, off = 10 ** (on_dbfs / 10), 10 ** (off_dbfs / 10)
+    return db(max(on - off, 1e-20) / off)
 
 
 def main(argv=None):
@@ -98,16 +116,20 @@ def main(argv=None):
     parser.add_argument("--format", choices=("int8", "int16"), default="int8")
     parser.add_argument("--tone", type=float, help="offset esperado de la portadora (Hz, banda base)")
     parser.add_argument("--off", help="captura de referencia con el TX apagado")
+    parser.add_argument("--band", type=float,
+                        help="ancho (Hz) de la señal continua centrada en el LO; con --off da su SNR")
     parser.add_argument("--json", action="store_true", help="salida en JSON")
     args = parser.parse_args(argv)
 
-    on = analyse(load(args.capture, args.format), args.rate, args.tone)
+    on = analyse(load(args.capture, args.format), args.rate, args.tone, band=args.band)
     report = {"capture": on}
     if args.off:
-        off = analyse(load(args.off, args.format), args.rate, args.tone)
+        off = analyse(load(args.off, args.format), args.rate, args.tone, band=args.band)
         report["reference"] = off
         if args.tone is not None:
             report["tone_over_reference_db"] = on["tone_band_dbfs"] - off["tone_band_dbfs"]
+        if args.band is not None:
+            report["band_snr_db"] = band_snr_db(on["band_dbfs"], off["band_dbfs"])
 
     if args.json:
         json.dump(report, sys.stdout, indent=2)

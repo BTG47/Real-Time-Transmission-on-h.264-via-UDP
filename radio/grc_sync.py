@@ -7,14 +7,17 @@ para generar el ``.py``, así que este módulo los reescribe en el sitio: con
 recompilar.
 
 Solo se tocan los parámetros del bloque de radio, el ``samples_per_symbol`` del
-bloque GMSK (que se deriva de ``sample_rate / SYMBOL_RATE``) y, si el .grc lo lleva,
-la tasa/corte/transición del filtro de canal del RX. El resto del archivo
+bloque GMSK (que se deriva de ``sample_rate / SYMBOL_RATE``), si el .grc lo lleva,
+la tasa/corte/transición del filtro de canal del RX y, en TX, el código del bloque
+idle fill (``epy_block``), que se copia de ``radio/gr_blocks/idle_fill.py``. El resto del archivo
 se preserva byte a byte: el parche es textual, así que GNU Radio Companion puede
 seguir abriendo y guardando los .grc sin reformatearlos.
 """
 
 import math
 import re
+from pathlib import Path
+from xml.sax.saxutils import escape, unescape
 
 from radio import radio_modes
 
@@ -22,6 +25,10 @@ BLOCK_RE = re.compile(r"<block>.*?</block>", re.S)
 PARAM_RE = re.compile(r"<param>.*?</param>", re.S)
 KEY_RE = re.compile(r"<key>(.*?)</key>", re.S)
 VALUE_RE = re.compile(r"<value>(.*?)</value>", re.S)
+
+IDLE_FILL_SOURCE = Path(__file__).resolve().parent / "gr_blocks" / "idle_fill.py"
+EPY_BLOCK = "epy_block"
+EPY_SOURCE_KEY = "_source_code"
 
 
 def _parse_params(block_text):
@@ -152,6 +159,43 @@ def _filter_block_id(text):
     return None
 
 
+def _epy_block_id(text):
+    """id del bloque idle fill (epy_block) del .grc, o None si no lo lleva."""
+    for _match, block_type, block_id in _blocks_with_offsets(text):
+        if block_type == EPY_BLOCK:
+            return block_id
+    return None
+
+
+def idle_fill_source():
+    """Código que debe llevar el epy_block: el módulo del repo, tal cual."""
+    return IDLE_FILL_SOURCE.read_text()
+
+
+def _epy_source_in(text, block_id, path_name):
+    """Código fuente (sin escapar) del epy_block del .grc."""
+    block_text = _block_match_by_id(text, block_id, path_name).group(0)
+    match = re.search(r"<key>" + EPY_SOURCE_KEY + r"</key>\s*<value>(.*?)</value>", block_text, re.S)
+    if not match:
+        raise ValueError(f"{path_name}: el epy_block {block_id!r} no tiene {EPY_SOURCE_KEY}")
+    return unescape(match.group(1))
+
+
+def _sync_epy_source(text, path_name):
+    """Devuelve el texto con el código del idle fill al día (o igual si ya lo estaba)."""
+    block_id = _epy_block_id(text)
+    if not block_id:
+        return text
+    wanted = idle_fill_source()
+    if _epy_source_in(text, block_id, path_name) == wanted:
+        return text
+    match = _block_match_by_id(text, block_id, path_name)
+    pattern = re.compile(r"(<key>" + EPY_SOURCE_KEY + r"</key>\s*<value>)(.*?)(</value>)", re.S)
+    block_text = pattern.sub(lambda m: m.group(1) + escape(wanted) + m.group(3),
+                             match.group(0), count=1)
+    return text[:match.start()] + block_text + text[match.end():]
+
+
 def sync_flowgraph(path, mode, direction, params=None):
     """Alinea un .grc con RADIO_PARAMS. Devuelve True si el archivo cambió.
 
@@ -180,6 +224,7 @@ def sync_flowgraph(path, mode, direction, params=None):
         for key, value in wanted.items():
             block_text = _patch_param(block_text, key, value)
         updated = updated[:match.start()] + block_text + updated[match.end():]
+    updated = _sync_epy_source(updated, path.name)
 
     if updated == text:
         return False
@@ -202,7 +247,11 @@ def needs_sync(path, mode, direction, params=None):
     for key, value in wanted.items():
         if key not in current or not _numeric_equal(current[key], value):
             return True
-    filter_id = _filter_block_id(path.read_text())
+    text = path.read_text()
+    epy_id = _epy_block_id(text)
+    if epy_id and _epy_source_in(text, epy_id, path.name) != idle_fill_source():
+        return True
+    filter_id = _filter_block_id(text)
     if filter_id:
         filter_now = read_params(path, filter_id)
         for key, value in radio_modes.channel_filter_params(values["sample_rate"]).items():

@@ -96,7 +96,7 @@
     </param>
     <param>
       <key>freq</key>
-      <value>2.45e9</value>
+      <value>2.465e9</value>
     </param>
     <param>
       <key>bw</key>
@@ -180,7 +180,7 @@
     </param>
     <param>
       <key>gain0</key>
-      <value>40</value>
+      <value>66</value>
     </param>
     <param>
       <key>if_gain0</key>
@@ -236,22 +236,45 @@
     </param>
   </block>
   <block>
-    <key>dc_blocker_xx</key>
+    <key>single_pole_iir_filter_xx</key>
     <param>
       <key>id</key>
-      <value>dc_blocker_xx_0</value>
+      <value>dc_estimate_0</value>
+    </param>
+    <param>
+      <key>comment</key>
+      <value>Quita el DC del LO (x - IIR(x)). Sustituye a dc_blocker_cc(1024, long), que solo procesaba 1,2x tiempo real a 8 Msps y hacía desbordar a la HackRF (docs/understanding/14). Misma decodificación medida, 22x tiempo real.</value>
     </param>
     <param>
       <key>type</key>
-      <value>cc</value>
+      <value>complex</value>
     </param>
     <param>
-      <key>length</key>
-      <value>1024</value>
+      <key>alpha</key>
+      <value>1.0/16384</value>
     </param>
     <param>
-      <key>long_form</key>
-      <value>True</value>
+      <key>vlen</key>
+      <value>1</value>
+    </param>
+  </block>
+  <block>
+    <key>blocks_sub_xx</key>
+    <param>
+      <key>id</key>
+      <value>dc_remove_0</value>
+    </param>
+    <param>
+      <key>type</key>
+      <value>complex</value>
+    </param>
+    <param>
+      <key>num_inputs</key>
+      <value>2</value>
+    </param>
+    <param>
+      <key>vlen</key>
+      <value>1</value>
     </param>
   </block>
   <block>
@@ -414,12 +437,24 @@
   </block>
   <connection>
     <source_block_id>bladeRF_source_0</source_block_id>
-    <sink_block_id>dc_blocker_xx_0</sink_block_id>
+    <sink_block_id>dc_remove_0</sink_block_id>
     <source_key>0</source_key>
     <sink_key>0</sink_key>
   </connection>
   <connection>
-    <source_block_id>dc_blocker_xx_0</source_block_id>
+    <source_block_id>bladeRF_source_0</source_block_id>
+    <sink_block_id>dc_estimate_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>0</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>dc_estimate_0</source_block_id>
+    <sink_block_id>dc_remove_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>1</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>dc_remove_0</source_block_id>
     <sink_block_id>low_pass_filter_0</sink_block_id>
     <source_key>0</source_key>
     <sink_key>0</sink_key>

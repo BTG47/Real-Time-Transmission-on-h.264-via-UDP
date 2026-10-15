@@ -188,13 +188,15 @@ class TestParametrosDeRadio(unittest.TestCase):
                     self.assertEqual(float(tx_block["params"][tx_freq_key]),
                                      float(rx_block["params"][rx_freq_key]))
 
-    def test_frecuencia_es_la_banda_de_245ghz(self):
+    def test_frecuencia_es_la_de_config_y_esta_en_la_banda_ism(self):
         for direction, files in (("tx", TX_FILES), ("rx", RX_FILES)):
             for mode, path in files:
                 with self.subTest(mode=mode, direction=direction):
                     block = _only(_blocks_of(path), radio_modes.radio_block(mode, direction))
                     freq_key = radio_modes.param_name(mode, direction, "freq")
-                    self.assertEqual(float(block["params"][freq_key]), 2.45e9)
+                    freq = float(block["params"][freq_key])
+                    self.assertEqual(freq, config.RADIO_PARAMS[mode]["freq"])
+                    self.assertTrue(2.4e9 <= freq <= 2.4835e9, freq)
 
 
 class TestGmskEmparejado(unittest.TestCase):
@@ -208,11 +210,24 @@ class TestGmskEmparejado(unittest.TestCase):
                 self.assertEqual(mod["params"]["samples_per_symbol"],
                                  demod["params"]["samples_per_symbol"])
                 # gr-bladeRF/GNURadio 3.10: gmsk_mod no tiene gain; do_unpack=False
-                # exige bits 0/1 por byte, True exige bytes empaquetados.
+                # exige bits 0/1 por byte, que es lo que saca el idle fill.
                 self.assertNotIn("gain", mod["params"])
                 self.assertNotIn("gain", demod["params"])
-                self.assertEqual(mod["params"]["do_unpack"], "True")
+                self.assertEqual(mod["params"]["do_unpack"], "False")
                 self.assertEqual(mod["params"]["bt"], "0.3")
+
+    def test_tx_continuo_zmq_idle_fill_gmsk(self):
+        # zmq -> idle fill -> gmsk_mod: el TX nunca se queda sin muestras (doc 14).
+        for mode in radio_modes.MODES:
+            with self.subTest(mode=mode):
+                path = radio_modes.flowgraph_path(mode, "tx")
+                fill = _only(_blocks_of(path), "epy_block")
+                self.assertEqual(fill["params"]["id"], "idle_fill_0")
+                self.assertEqual(fill["params"]["maxoutbuf"], "4096")
+                self.assertEqual(_by_type(_blocks_of(path), "pdu_pdu_to_tagged_stream"), [])
+                links = {(c[0], c[2]) for c in _connections_of(path)}
+                self.assertIn(("zeromq_pull_msg_source_0", "idle_fill_0"), links)
+                self.assertIn(("idle_fill_0", "digital_gmsk_mod_0"), links)
 
     def test_acceso_por_access_code_coincide_en_todos_los_rx(self):
         for mode in radio_modes.MODES:
@@ -247,7 +262,7 @@ class TestGmskEmparejado(unittest.TestCase):
 
 class TestCadenaTx(unittest.TestCase):
     def test_tx_no_tiene_formatter_ni_mux(self):
-        # El TX es una sola cadena: pdu_to_tagged_stream -> gmsk_mod -> radio.
+        # El TX es una sola cadena: idle fill -> gmsk_mod -> radio.
         # El mux sobra desde que solo hay una rama, y el formatter sobra porque
         # descarta el payload (el header lo arma radio/framing.py).
         for mode, path in TX_FILES:
@@ -260,31 +275,27 @@ class TestCadenaTx(unittest.TestCase):
                 self.assertFalse(_by_type(blocks, "variable_header_format_default"),
                                  f"{path} no deberia declarar header_format")
 
-    def test_tx_cadena_pdu_directo_al_modulador(self):
-        # pdu_to_tagged_stream -> gmsk_mod -> sink de radio. El PDU entra ya
-        # framed (radio/framing.py), asi que no hay nada mas que insertar.
+    def test_tx_cadena_idle_fill_directo_al_modulador(self):
+        # idle fill -> gmsk_mod -> sink de radio. El PDU entra ya framed
+        # (radio/framing.py) y el idle fill rellena entre tramas.
         for mode, path in TX_FILES:
             with self.subTest(mode=mode):
                 blocks = _blocks_of(path)
                 conns = _connections_of(path)
-                p2ts = _only(blocks, "pdu_pdu_to_tagged_stream")["id"]
+                fill = _only(blocks, "epy_block")["id"]
                 mod = _only(blocks, "digital_gmsk_mod")["id"]
-                self.assertIn((p2ts, "0", mod, "0"), conns)
-                outs = [c for c in conns if c[0] == p2ts]
+                self.assertIn((fill, "0", mod, "0"), conns)
+                outs = [c for c in conns if c[0] == fill]
                 self.assertEqual(len(outs), 1,
-                                 "el PDU debe tener una sola salida")
+                                 "las tramas deben tener una sola salida")
 
-    def test_tx_mismo_len_tag_y_tipo(self):
+    def test_rx_len_tag_y_tipo(self):
         for mode in radio_modes.MODES:
             with self.subTest(mode=mode):
-                tx_pdu = _only(_blocks_of(radio_modes.flowgraph_path(mode, "tx")),
-                               "pdu_pdu_to_tagged_stream")["params"]
                 rx_pdu = _only(_blocks_of(radio_modes.flowgraph_path(mode, "rx")),
                                "pdu_tagged_stream_to_pdu")["params"]
-                self.assertEqual(tx_pdu["tag"], rx_pdu["tag"])
-                self.assertEqual(tx_pdu["type"], rx_pdu["type"])
-                self.assertEqual(tx_pdu["tag"], "packet_len")
-                self.assertEqual(tx_pdu["type"], "byte")
+                self.assertEqual(rx_pdu["tag"], "packet_len")
+                self.assertEqual(rx_pdu["type"], "byte")
 
 
 class TestCadenaRx(unittest.TestCase):
@@ -386,14 +397,14 @@ class TestZmqEndpoints(unittest.TestCase):
                 self.assertEqual(
                     _only(_blocks_of(path), "zeromq_push_msg_sink")["params"]["bind"], "True")
 
-    def test_source_zmq_al_pdu_to_tagged_stream(self):
+    def test_source_zmq_al_idle_fill(self):
         for mode, path in TX_FILES:
             with self.subTest(mode=mode):
                 blocks = _blocks_of(path)
                 conns = _connections_of(path)
                 src_id = _only(blocks, "zeromq_pull_msg_source")["id"]
-                pdu_id = _only(blocks, "pdu_pdu_to_tagged_stream")["id"]
-                self.assertIn((src_id, "out", pdu_id, "pdus"), conns)
+                fill_id = _only(blocks, "epy_block")["id"]
+                self.assertIn((src_id, "out", fill_id, "pdus"), conns)
 
 
 class TestGraphIntegrity(unittest.TestCase):

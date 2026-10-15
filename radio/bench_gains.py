@@ -39,6 +39,12 @@ _TOKEN_RE = re.compile(r"(\w+)=(-?[\d.]+)")
 __all__ = ["parse_resumenes"]
 
 
+def _config_freq():
+    """Frecuencia de config.py (la de TX), para dejarla en el bench.json."""
+    import config
+    return config.RADIO_PARAMS[config.TX_MODE]["freq"]
+
+
 def _to_number(text):
     value = float(text)
     return int(value) if value.is_integer() else value
@@ -229,7 +235,7 @@ def run_pass(pass_kind, args):
 
     meta = {
         "pass": pass_kind,
-        "freq": 2.45e9,
+        "freq": float(os.environ.get("RADIO_BLADE_FREQ", 0)) or _config_freq(),
         "sample_rate": 8e6,
         "symbol_rate": 1e6,
         "sps": 8,

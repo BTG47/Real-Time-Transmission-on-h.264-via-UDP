@@ -59,7 +59,8 @@ class rx_bladerf(gr.top_block):
             verbose=False,log=False)
         self.digital_correlate_access_code_xx_ts_0 = digital.correlate_access_code_bb_ts(digital.packet_utils.default_access_code,
           4, 'packet_len')
-        self.dc_blocker_xx_0 = filter.dc_blocker_cc(1024, True)
+        self.dc_remove_0 = blocks.sub_cc(1)
+        self.dc_estimate_0 = filter.single_pole_iir_filter_cc((1.0/16384), 1)
         self.blocks_repack_bits_bb_0 = blocks.repack_bits_bb(1, 8, 'packet_len', False, gr.GR_MSB_FIRST)
         self.bladeRF_source_0 = bladeRF.source(
             args="numchan=" + str(1)
@@ -96,12 +97,12 @@ class rx_bladerf(gr.top_block):
 
         )
         self.bladeRF_source_0.set_sample_rate(80e5)
-        self.bladeRF_source_0.set_center_freq(2.45e9,0)
+        self.bladeRF_source_0.set_center_freq(2.465e9,0)
         self.bladeRF_source_0.set_bandwidth(20e6,0)
         self.bladeRF_source_0.set_dc_offset_mode(2, 0)
         self.bladeRF_source_0.set_iq_balance_mode(2, 0)
         self.bladeRF_source_0.set_gain_mode(False, 0)
-        self.bladeRF_source_0.set_gain(40, 0)
+        self.bladeRF_source_0.set_gain(66, 0)
         self.bladeRF_source_0.set_if_gain(20, 0)
 
 
@@ -109,9 +110,11 @@ class rx_bladerf(gr.top_block):
         # Connections
         ##################################################
         self.msg_connect((self.pdu_tagged_stream_to_pdu_0, 'pdus'), (self.zeromq_push_msg_sink_0, 'in'))
-        self.connect((self.bladeRF_source_0, 0), (self.dc_blocker_xx_0, 0))
+        self.connect((self.bladeRF_source_0, 0), (self.dc_estimate_0, 0))
+        self.connect((self.bladeRF_source_0, 0), (self.dc_remove_0, 0))
         self.connect((self.blocks_repack_bits_bb_0, 0), (self.pdu_tagged_stream_to_pdu_0, 0))
-        self.connect((self.dc_blocker_xx_0, 0), (self.low_pass_filter_0, 0))
+        self.connect((self.dc_estimate_0, 0), (self.dc_remove_0, 1))
+        self.connect((self.dc_remove_0, 0), (self.low_pass_filter_0, 0))
         self.connect((self.digital_correlate_access_code_xx_ts_0, 0), (self.blocks_repack_bits_bb_0, 0))
         self.connect((self.digital_gmsk_demod_0, 0), (self.digital_correlate_access_code_xx_ts_0, 0))
         self.connect((self.low_pass_filter_0, 0), (self.digital_gmsk_demod_0, 0))

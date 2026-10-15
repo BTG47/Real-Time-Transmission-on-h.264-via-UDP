@@ -142,8 +142,9 @@ class TestCheck(RunRadioTestCase):
 
     def test_detecta_grc_desalineado_con_config(self):
         path = self.tmp / "hackrf_rx.grc"
+        current = grc_sync.format_value(config.RADIO_PARAMS["hackrf"]["freq"])
         path.write_text(path.read_text().replace(
-            "<value>2.45e9</value>", "<value>2.4e9</value>"))
+            f"<value>{current}</value>", "<value>2.4e9</value>"))
         problems = run_radio.check("blade", "hackrf")
         self.assertTrue(any("rx" in p and "sync" in p.lower() for p in problems), problems)
 
@@ -232,18 +233,19 @@ class TestPrepare(RunRadioTestCase):
 
     def test_sync_revierte_una_edicion_manual_del_grc(self):
         path = self.tmp / "blade_tx.grc"
+        current = grc_sync.format_value(config.RADIO_PARAMS["blade"]["freq"])
         path.write_text(path.read_text().replace(
-            "<value>2.45e9</value>", "<value>2.4e9</value>"))
+            f"<value>{current}</value>", "<value>2.4e9</value>"))
         original = config.RADIO_PARAMS["blade"]["freq"]
         self.addCleanup(config.RADIO_PARAMS["blade"].__setitem__, "freq", original)
-        config.RADIO_PARAMS["blade"]["freq"] = 2.44e9
+        config.RADIO_PARAMS["blade"]["freq"] = 2.43e9
         with mock.patch.object(subprocess, "run") as run, \
                 contextlib.redirect_stdout(io.StringIO()):
             run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
             run_radio.prepare("blade", "tx")
         radio = grc_sync.read_params(
             path, grc_sync.radio_block_id(path, "blade", "tx"))
-        self.assertEqual(float(radio["freq"]), 2.44e9)
+        self.assertEqual(float(radio["freq"]), 2.43e9)
         run.assert_called_once()
 
     def test_error_de_compilacion_lleva_el_codigo_de_salida(self):
