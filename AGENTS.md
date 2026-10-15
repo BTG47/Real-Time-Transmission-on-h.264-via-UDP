@@ -17,19 +17,17 @@ to Phase 2 (4 bytes, 32-bit counter) and then to video.
 
 ## Current status (critical for resuming)
 
-- Over-the-air link → **0/150 frames in every gain sweep** (plan
-  `docs/understanding/11_BENCHMARK_GANANCIAS.md`).
-- Verified: blade TX **does radiate** via cable (+37.7 dBFS). Over the antennas the
-  HackRF RX **cannot see the TX** (only its own DC, ~−32 dBFS).
-- Inferred cause: **physical RF path** — TX antenna on the wrong SMA port or a
-  missing RX antenna. Physical check pending (no hardware available right now).
-- **2.4 GHz is flooded by WiFi** (peaks −4.8 dBFS at 2400–2475). Usable clean bands:
-  **≤2375 and ≥2500 MHz**. `config.py` still sits on `2.45e9`.
-- Details and decision log in `docs/understanding/12_ESTADO_ACTUAL.md` (summary),
-  `11_BENCHMARK_GANANCIAS.md` (benchmark), `10_BLADERF_TX_FIX_PLAN.md` (TX verified,
-  flash plan retracted).
-- Branch `blade_protocol_adaptation`; Phase-1 infrastructure **uncommitted** on top
-  of `20ada05`.
+- **H.264 video works over the air** (2026-10-14, blade TX1 → HackRF, 1.2 m, 2.465 GHz):
+  320x240@15, ~265 kbps, latency p50 ~100 ms, all frames decode. Details, measurements and
+  the optimal config: `docs/understanding/14_VIDEO_RF.md`.
+- **Open blocker:** after **~33.5 s of continuous TX** (= 2^28 samples at 8 Msps) the bladeRF
+  emits a corrupted waveform (phase jumps, BER ~7 % at 30 dB SNR); restarting the TX flowgraph
+  fixes it. Keep demos ≤ 25 s per TX start until resolved (doc 14 §5 lists the next tests).
+- Also open: a ~0.5 s outage 4–5 s after the sender starts (doc 14 §4); reverse-direction A/B
+  inconclusive (HackRF TX VGA not synced; needs per-role gains).
+- Machine prerequisites: RPM Fusion ffmpeg (libx264), `python3-reedsolo`, tuned profile
+  `throughput-performance` + turbo (with `powersave` the HackRF overflows).
+- Branch `blade_protocol_adaptation`, all work committed (not pushed).
 
 ## Repository structure
 
@@ -47,6 +45,8 @@ metrics/                   sender_metrics.py, reciever_metrics.py.
 radio/                     The RF layer (see "radio/ module map").
 radio/flowgraphs/          4 pairs .grc (XML) + generated .py (see "Flowgraphs").
 send_only_4_bytes/         Phase-1 app: tx_byte, rx_byte, run_phase1.sh, dsp_check.py.
+video_rx.sh / video_tx.sh  Station scripts (RX = B, TX = A); video_link.sh runs both on one machine.
+video_sender.py / video_receiver.py  Video TX pipeline (pacer, packet FEC) / listen-first RX.
 test/                      unittest suite (261 tests, no hardware).
 docs/understanding/        Numbered docs 01–12 + index README + diagrams/.
 README.md / README_RADIO.md  Overview and install/run runbook.
@@ -81,7 +81,7 @@ README.md / README_RADIO.md  Overview and install/run runbook.
 
 ## Quick reference
 
-### Key commands (env `PY=$HOME/miniconda3/envs/radio/bin/python`)
+### Key commands (`PY=python3`: system GNU Radio 3.10 + gr-bladeRF; the miniconda env does not exist here)
 
 | Command | Purpose |
 |---------|---------|
@@ -93,7 +93,8 @@ README.md / README_RADIO.md  Overview and install/run runbook.
 | `$PY radio/bench_gains.py restore` | **Returns flowgraphs to config** (mandatory after any sweep). |
 | `$PY radio/diagnose.py power --radio hackrf [--gain]` | Live level; verdicts `SATURADO/en rango/casi vacío`. |
 | `$PY radio/diagnose.py sweep --radio … --start --stop --step` | Spectrum (find a clean band). |
-| `$PY -m unittest discover -s test -t .` | Full suite: **261 tests → green**. |
+| `$PY -m unittest discover -s test -t .` | Full suite: **358 tests → green**. |
+| `./video_link.sh --source lavfi\|camera --seconds 25` | Video over the air on one machine (report at the end). |
 
 ### Environment variables
 
@@ -109,7 +110,7 @@ README.md / README_RADIO.md  Overview and install/run runbook.
 
 - Supported links: `blade→blade`, `blade→hackrf`, `hackrf→blade`. **`hackrf→hackrf` NOT** (no PPM/FLL).
 - `sps = sample_rate / SYMBOL_RATE` (config: 8e6/1e6 = 8). TX and RX must match on sps and frequency.
-- Real HackRF gain (osmosdr): RF **only 0|14**; IF and BB **0–62** (config `gain:40` clamps to 14). Blade: TX −23.75…+66 (step 0.25), RX −15…+60.
+- Real HackRF gain (osmosdr): RF **only 0|14** (amp); IF (LNA) **0–40 step 8**, BB (VGA) 0–62 step 2. Blade: TX −23.75…+66 (step 0.25), RX −15…+60.
 - ZMQ ports: TX binds **5555**, RX binds **5556** (local PUSH/PULL).
 - Logs: `send_only_4_bytes/logs/{phase1_,bench_}<timestamp>/` (git-ignored).
 
