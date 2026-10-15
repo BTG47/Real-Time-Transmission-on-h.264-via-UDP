@@ -1,104 +1,104 @@
-import subprocess
+"""Estación A (TX): captura vídeo, lo codifica en H.264 y lo manda por el transporte.
+
+Uso (desde la raíz del repo):
+    python capture.py                               # webcam, sin límite (Ctrl+C para parar)
+    python capture.py --source lavfi --seconds 30   # patrón de prueba de ffmpeg
+    python capture.py --source camera --out logs/video_x/tx
+
+Con TRANSPORT="radio" necesita el flowgraph de TX corriendo (radio/run_radio.py --tx).
+--out guarda sent.h264 (lo que salió del codificador) y tx_stats.json.
+"""
+
+import argparse
 import os
+import signal
 import sys
-from packets.nalu_parser import extract_nalus_chunk, nalu_type, nalu_type_name
-from packets.packetizer import Paketizer
-from ffmpeg_video_source import FfmpegVideoSource
-from synthetic_video_source import SyntheticVideoSource
-from radio.zmq_pdu_transport import NoPeerError
-from transport.transport_factory import get_transport
-from packets.priority_classifier import obtain_classification_nalu
-from packets.packetScheduler import PacketScheduler
-from metrics.sender_metrics import SenderMetrics
+import threading
+from pathlib import Path
+
 import config
-from config import DEBUG
-# =======================
-# Información del paquete
-# =======================
+from ffmpeg_video_source import FfmpegVideoSource, has_libx264
+from radio.zmq_pdu_transport import NoPeerError
+from synthetic_video_source import SyntheticVideoSource
+from transport.pacer import Pacer
+from transport.transport_factory import get_transport
+from video_sender import run_sender, write_stats
 
-def print_nalu(idx, type_nalu, nalu_name, nalu_size):
-    print(idx)
-    print(f"Tipo de nalu: {type_nalu}")
-    print(f"Nombre de nalu: {nalu_name}")
-    print(f"Tam {nalu_size}")
 
-def make_video_source():
-    """Elige la fuente de video según VIDEO_SOURCE (o la variable de entorno).
+def make_video_source(kind, seconds=None, out_dir=None):
+    """Elige la fuente de video: camera | lavfi | test.
 
-    "test" permite ejercitar todo el enlace sin webcam y con bytes
-    deterministas, que es lo que hace comparables dos corridas.
+    "lavfi" y "test" permiten ejercitar todo el enlace sin webcam; "test" son NALUs
+    sintéticos deterministas (no decodificables), "lavfi" es H.264 real.
     """
-    which = os.environ.get("VIDEO_SOURCE", config.VIDEO_SOURCE).strip().lower()
-    if which == "camera":
-        return FfmpegVideoSource()
-    if which == "test":
+    if kind in ("camera", "lavfi"):
+        if not has_libx264():
+            raise RuntimeError(
+                "este ffmpeg no trae libx264 (¿ffmpeg-free de Fedora?): "
+                "sudo dnf swap ffmpeg-free ffmpeg --allowerasing")
+        dump = str(Path(out_dir) / "sent.h264") if out_dir else None
+        log = str(Path(out_dir) / "ffmpeg.log") if out_dir else None
+        return FfmpegVideoSource(kind, duration=seconds, dump_path=dump, stderr_path=log)
+    if kind == "test":
         print(f"Fuente de video sintética: {config.SYNTHETIC_FRAME_PAYLOAD}B por NALU, "
               f"{config.SYNTHETIC_FPS:g} fps\n")
         return SyntheticVideoSource(frame_payload=config.SYNTHETIC_FRAME_PAYLOAD,
                                     fps=config.SYNTHETIC_FPS)
-    raise ValueError(
-        f"VIDEO_SOURCE={which!r} no válido; usa 'camera' o 'test'")
+    raise ValueError(f"VIDEO_SOURCE={kind!r} no válido; usa 'camera', 'lavfi' o 'test'")
 
-transport = get_transport()
-logicPacket = Paketizer()
-schedule = PacketScheduler()
-source = None
-sender = None
-print("Escuchando la fuente de video... Parseando NAL Units entrantes:\n")
-try:
-    source = make_video_source()
-    sender = SenderMetrics()
-    
-    while True:
-        chunk = source.read_chunk()
-        nalus = source.obtain_nalus_from_chunk(chunk)
-    
-        if nalus is not None:
-            for idx, nalu in enumerate (nalus):
-                numeric_type_nalu = nalu_type(nalu)
-                nalu_name = nalu_type_name(numeric_type_nalu)
-                priority = obtain_classification_nalu(numeric_type_nalu)
-                nalu_size = len(nalu)
 
-                if DEBUG:
-                    print_nalu(idx, numeric_type_nalu, nalu_name, nalu_size)
-    
-                # Packetizar los nalu en nalus del mismo tamaño
-                nalus_segmented = logicPacket.packetize(nalu, numeric_type_nalu, priority)
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(prog="capture.py", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--source", choices=("camera", "lavfi", "test"),
+                        default=os.environ.get("VIDEO_SOURCE", config.VIDEO_SOURCE).strip().lower())
+    parser.add_argument("--seconds", type=float, help="duración (por defecto, hasta Ctrl+C)")
+    parser.add_argument("--out", help="directorio para sent.h264 y tx_stats.json")
+    parser.add_argument("--air-bps", type=float, default=config.RADIO_AIR_BUDGET_BPS,
+                        help="presupuesto de bits en el aire (0 = sin pacer)")
+    return parser.parse_args(argv)
 
-                schedule.enqueue(nalus_segmented)
-                if schedule.has_packets():
-                    packets = schedule.dequeue()
-                    if packets is None:
-                        break
 
-                    for packet in packets:
-                        bytes_send_size = transport.send_packet(packet)
-                        if bytes_send_size:
-                            sender.record(packet,sent_data_size=bytes_send_size)
+def main(argv=None):
+    args = parse_args(argv)
+    if args.out:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    pacer = Pacer(args.air_bps) if args.air_bps and config.TRANSPORT == "radio" else None
+    transport = get_transport()
+    source = None
+    stats = None
+    rc = 0
+    print(f"TX vídeo: fuente={args.source} transporte={config.TRANSPORT} "
+          f"{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}@{config.VIDEO_FPS} "
+          f"{config.VIDEO_BITRATE_KBPS} kbps, aire {args.air_bps / 1e3:.0f} kbps", flush=True)
+    try:
+        source = make_video_source(args.source, args.seconds, args.out)
+        stats = run_sender(source, transport, pacer=pacer, stop=stop, seconds=args.seconds)
+    except NoPeerError as error:
+        # El PUSH de ZMQ se queda esperando si nadie conectó al PULL (el flowgraph de TX).
+        print(f"\n{error}", file=sys.stderr)
+        rc = 2
+    except KeyboardInterrupt:
+        print("Acabando el proceso...")
+    except RuntimeError as error:
+        print(f"\n{error}", file=sys.stderr)
+        rc = 2
+    finally:
+        if source:
+            source.close()
+        transport.close()
+    if stats is not None:
+        scheduler = getattr(stats, "scheduler", None)
+        print(stats.summary(scheduler, pacer), flush=True)
+        if args.out:
+            write_stats(Path(args.out) / "tx_stats.json", stats, scheduler, pacer,
+                        extra={"source": args.source, "width": config.VIDEO_WIDTH,
+                               "height": config.VIDEO_HEIGHT, "fps": config.VIDEO_FPS,
+                               "bitrate_kbps": config.VIDEO_BITRATE_KBPS})
+    return rc
 
-    
-except NoPeerError as error:
-    # El PUSH de ZMQ se queda esperando si nadie conectó al PULL (el flowgraph de TX).
-    print(f"\n{error}", file=sys.stderr)
-    if sender is not None:
-        sender.summary()
-except KeyboardInterrupt:
-    print("Acabando el proceso...")
-    if sender is not None:
-        sender.summary()
-    # Debido a que ya no hay flags, de momento no se puede reconstrir el video
-    #if source:
-    #    transport.send_single_header(nalu_packet_sequence= 0,
-    #                                 nalu_id=,
-    #                                 nalu_fragment_index=,
-    #                                 nalu_fragment_count=,
-    #                                 nalu_type=,
-    #                                 nalu_priority=,
-    #                                 nalu_timestamp_ns=,
-    #                                 nalu_payload_size=)
-finally:
-    if source:
-        source.close()
 
-    transport.close()
+if __name__ == "__main__":
+    sys.exit(main())

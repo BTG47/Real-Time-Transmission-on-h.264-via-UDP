@@ -7,10 +7,22 @@ DEBUG = False
 # Configuración de ffmpeg_video_source.py
 LECTURE_SIZE = 4096
 
-# Fuente de video del emisor: "camera" (webcam vía ffmpeg) o "test" (sintética,
-# synthetic_video_source.py, sin webcam y determinista). Se puede sobrescribir con
-# la variable de entorno VIDEO_SOURCE.
+# Fuente de video del emisor: "camera" (webcam vía ffmpeg), "lavfi" (patrón de prueba
+# de ffmpeg, vídeo H.264 real sin webcam) o "test" (sintética, synthetic_video_source.py,
+# NALUs falsos y deterministas). Se puede sobrescribir con la variable de entorno VIDEO_SOURCE.
 VIDEO_SOURCE = "camera"
+
+# Codificación H.264 para el enlace de radio (docs/understanding/14_VIDEO_RF.md). Sin canal
+# de retorno el flujo se recupera solo: SPS/PPS en cada keyframe, intra-refresh y un slice
+# por datagrama (slice-max-size), así una trama perdida solo cuesta un trozo de imagen.
+VIDEO_WIDTH = 320
+VIDEO_HEIGHT = 240
+VIDEO_FPS = 15
+VIDEO_BITRATE_KBPS = 250            # CBR; el aire da ~600 kbps útiles (ver RADIO_AIR_BUDGET_BPS)
+VIDEO_KEYINT = 30                   # periodo de intra-refresh en frames (2 s a 15 fps)
+VIDEO_CAMERA_DEVICE = "/dev/video0"
+VIDEO_CAMERA_INPUT = "-f v4l2 -input_format mjpeg -video_size 640x360 -framerate 30"
+VIDEO_LAVFI_PATTERN = "testsrc2"
 SYNTHETIC_FRAME_PAYLOAD = 1024      # bytes de cada NALU de slice
 SYNTHETIC_FPS = 30.0                # frames por segundo simulados
 
@@ -31,6 +43,16 @@ RX_MODE = "hackrf"
 # cerrar la Fase 1 sin overflows (a 20e6 el driver descarta muestras: 'O' en
 # gr-osmosdr/lib/hackrf/hackrf_source_c.cc).
 SYMBOL_RATE = 1e6
+
+# Presupuesto de bits en el aire para el emisor de vídeo (token bucket en transport/pacer.py).
+# El TX continuo emite SYMBOL_RATE bits/s; se deja margen para que la cola del idle fill no
+# crezca (latencia) y para el relleno entre tramas.
+RADIO_AIR_BUDGET_BPS = 750e3
+
+# Tamaño máximo del datagrama de vídeo por radio (cabecera de vídeo + slice H.264). Una trama
+# más larga se pierde más a menudo, pero las pérdidas medidas son por trama (enganche, cabecera)
+# más que por bit: en vivo el 2026-10-14 a 2,465 GHz, 500 B -> 4,3 % en el aire y 250 B -> 7,1 %.
+RADIO_DATAGRAM_BYTES = 500
 
 # FEC de la trama de radio (radio/framing.py): bytes de paridad Reed-Solomon por bloque de
 # 255 (corrige hasta LINK_FEC_NSYM/2 bytes erróneos por bloque). 0 = sin FEC. Los dos
@@ -91,5 +113,5 @@ NORMAL_VALUES = [1]                   # non-IDR slice, otro
 LOW_VALUES = [6]                      # SEI
 
 # Configuración del scheduler de paquetes (colas con límite y descarte de antiguos)
-SCHEDULER_MAX_ENTRIES_PER_QUEUE = 32  # Máx. grupos de NALU por cola de prioridad
+SCHEDULER_MAX_ENTRIES_PER_QUEUE = 256 # Máx. grupos por cola: con un slice por paquete, un IDR son 20-50 grupos
 SCHEDULER_MAX_AGE_MS = 500            # Vejez máxima de un grupo en cola antes de descartarlo

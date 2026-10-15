@@ -12,15 +12,19 @@ class NALUPacket:
     fragment_count: int     # Es el total de las nalus fragmentadas
     nal_type: int           # Es el tipo de anlu en formato númerico
     priority: Priority      # Es el tipo de prioridad con el que cuenta la nalu
-    timestamp_ns: int       # Es le tiempo en el cuál fue obtenido o sacado dicho nalu
+    timestamp_ns: int       # Hora de pared (time.time_ns) en que se obtuvo el NALU: con dos
+                            # máquinas sincronizadas por NTP sirve para medir la latencia
     payload: bytes          # Es en sí el contenido de la nalu
 
 
 class Paketizer():
 
-    def __init__(self):
+    def __init__(self, max_fragment=None, clock_ns=time.time_ns):
         self.packet_sequence = 0
         self.nalu_id = 0
+        # Por radio el datagrama es más corto que por UDP (config.RADIO_DATAGRAM_BYTES).
+        self.max_fragment = max_fragment if max_fragment is not None else SIZE_MAX_PACKET
+        self._clock_ns = clock_ns
         #self.fragment_index = 0    Tampoco se guarda, el índice es obtenido y no sirve guardarlo
         #self.fragment_count = 0    Tampoco va, se calcula en cada iteración, no tiene que sobrevivir
         #self.nal_type = 0          Esto se importa a la función
@@ -38,8 +42,8 @@ class Paketizer():
 
         # Primero romper en una lista de fragmentos de nalu
         fragments = []
-        for offset in range (0, len(nalu), SIZE_MAX_PACKET):
-            fragment = nalu[offset:SIZE_MAX_PACKET + offset]
+        for offset in range (0, len(nalu), self.max_fragment):
+            fragment = nalu[offset:self.max_fragment + offset]
             fragments.append(fragment)
 
         # Calcular su tamaño
@@ -47,7 +51,7 @@ class Paketizer():
 
         # Asignar su id único y tiempo a cada nalu
         self.nalu_id += 1
-        nalu_time = time.monotonic_ns()
+        nalu_time = self._clock_ns()
 
         # Después, armar su paquete
         for fragment_index, fragment in enumerate(fragments):
