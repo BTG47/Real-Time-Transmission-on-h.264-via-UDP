@@ -106,6 +106,10 @@ class RxStats:
             data["nalus_evicted"] = reassembler.evicted
         for key, value in (link or {}).items():
             data[key] = value
+        if link and "fec_data" in link and expected:
+            # Lo que se perdió en el aire antes de reconstruir con la paridad.
+            data["air_lost"] = max(expected - link["fec_data"], 0)
+            data["air_per_pct"] = round(100 * data["air_lost"] / expected, 2)
         return data
 
     def summary(self, link=None, reassembler=None):

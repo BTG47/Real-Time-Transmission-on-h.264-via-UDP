@@ -54,6 +54,17 @@ RADIO_AIR_BUDGET_BPS = 750e3
 # más que por bit: en vivo el 2026-10-14 a 2,465 GHz, 500 B -> 4,3 % en el aire y 250 B -> 7,1 %.
 RADIO_DATAGRAM_BYTES = 500
 
+# FEC de paquetes (transport/packet_fec.py): por cada VIDEO_FEC_K datagramas de vídeo se mandan
+# VIDEO_FEC_M de paridad y el RX reconstruye hasta M perdidos por grupo. Contra las ráfagas de
+# interferencia (~400 us, Bluetooth) que se llevan una trama entera y que el RS de la trama no
+# corrige. Un grupo se cierra también a los VIDEO_FEC_FLUSH_MS. M = 0 lo desactiva. Los dos
+# extremos tienen que usar los mismos valores. El RX reordena por secuencia y espera un hueco
+# como mucho RX_REORDER_MS (más que lo que tarda en llegar la paridad de un grupo).
+VIDEO_FEC_K = 10
+VIDEO_FEC_M = 2
+VIDEO_FEC_FLUSH_MS = 100
+RX_REORDER_MS = 150
+
 # FEC de la trama de radio (radio/framing.py): bytes de paridad Reed-Solomon por bloque de
 # 255 (corrige hasta LINK_FEC_NSYM/2 bytes erróneos por bloque). 0 = sin FEC. Los dos
 # extremos del enlace tienen que usar el mismo valor. Requiere python3-reedsolo.

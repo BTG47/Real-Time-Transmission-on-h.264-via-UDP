@@ -20,10 +20,13 @@ import threading
 import time
 from pathlib import Path
 
+import config
 from metrics.link_stats import RxStats
 from packets.nalu_parser import nalu_type
 from packets.reassembler import Reassembler
+from packets.reorder import ReorderBuffer
 from transport.datagram import parse_datagram
+from transport.packet_fec import FecDecoder
 
 START_CODE = b"\x00\x00\x00\x01"
 LINK_COUNTERS = ("tramas", "no_pmt", "crc_fail", "fec_fail", "validas")
@@ -65,42 +68,79 @@ class VideoSink:
             self._player.terminate()
 
 
-def link_counters(rx):
-    return {key: rx.debug.get(key, 0) for key in LINK_COUNTERS}
+def link_counters(rx, fec=None, reorder=None):
+    counters = {key: rx.debug.get(key, 0) for key in LINK_COUNTERS}
+    if fec is not None:
+        counters.update(fec.stats())
+    if reorder is not None:
+        counters["reorder_skipped"] = reorder.skipped
+        counters["reorder_late"] = reorder.late
+    return counters
+
+
+def make_fec_decoder(m=None):
+    """FecDecoder si el enlace usa FEC de paquetes (config.VIDEO_FEC_M > 0)."""
+    m = config.VIDEO_FEC_M if m is None else m
+    return FecDecoder() if m else None
 
 
 def run_receiver(rx, sink, *, stats=None, reassembler=None, stop=None, seconds=None,
-                 report_every=5.0, clock=time.monotonic, out=sys.stdout):
-    """Bucle de recepción hasta `stop` o `seconds`. Un timeout del socket no lo termina."""
+                 report_every=5.0, clock=time.monotonic, out=sys.stdout, fec=None,
+                 reorder=None):
+    """Bucle de recepción hasta `stop` o `seconds`. Un timeout del socket no lo termina.
+
+    Con `fec` (FecDecoder) los paquetes llegan envueltos y los perdidos se reconstruyen con
+    la paridad; `reorder` (ReorderBuffer) los devuelve al orden de la secuencia antes del
+    reensamblado, que el decodificador H.264 necesita.
+    """
     stats = stats if stats is not None else RxStats(clock)
     reassembler = reassembler if reassembler is not None else Reassembler()
     stop = stop if stop is not None else threading.Event()
     started = clock()
     next_report = started + report_every
+
+    def deliver(header, payload):
+        nalu = reassembler.feed(header, payload)
+        if nalu is not None:
+            stats.nalu(nalu_type(nalu))
+            sink.write(nalu)
+
+    def accept(datagram):
+        try:
+            header, payload = parse_datagram(datagram)
+        except ValueError:
+            stats.bad_datagram()
+            return
+        if not stats.packet(header, len(payload)):
+            return
+        if reorder is None:
+            deliver(header, payload)
+            return
+        for item in reorder.push(header.packet_sequence, (header, payload)):
+            deliver(*item)
+
     while not stop.is_set():
         now = clock()
         if seconds is not None and now - started >= seconds:
             break
         if now >= next_report:
-            d = stats.to_dict(link_counters(rx), reassembler)
+            d = stats.to_dict(link_counters(rx, fec, reorder), reassembler)
             print(f"  ... {now - started:5.1f}s paquetes={d['packets']} perdidos={d['lost']} "
-                  f"crc_fail={d.get('crc_fail')} fec_fail={d.get('fec_fail')} nalus={d['nalus']} "
+                  f"crc_fail={d.get('crc_fail')} fec_fail={d.get('fec_fail')} "
+                  f"recuperados={d.get('fec_recovered', 0)} nalus={d['nalus']} "
                   f"lat_p50={d['latency_ms_p50']}ms", file=out, flush=True)
             next_report += report_every
-        datagram = rx.recv_timeout()
-        if datagram is None:
+        if reorder is not None:
+            for item in reorder.poll():
+                deliver(*item)
+        wire = rx.recv_timeout()
+        if wire is None:
             continue
-        try:
-            header, payload = parse_datagram(datagram)
-        except ValueError:
-            stats.bad_datagram()
-            continue
-        if not stats.packet(header, len(payload)):
-            continue
-        nalu = reassembler.feed(header, payload)
-        if nalu is not None:
-            stats.nalu(nalu_type(nalu))
-            sink.write(nalu)
+        for datagram in (fec.push(wire) if fec is not None else [wire]):
+            accept(datagram)
+    if reorder is not None:
+        for item in reorder.flush():
+            deliver(*item)
     return stats, reassembler
 
 
@@ -128,13 +168,16 @@ def main(argv=None):
         print(f"no se pudo abrir el receptor: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
     sink = VideoSink(out_dir / "received.h264" if out_dir else None, play=not args.no_play)
+    fec = make_fec_decoder()
+    reorder = ReorderBuffer(config.RX_REORDER_MS / 1000.0) if fec is not None else None
     # El orquestador espera esta línea para arrancar el TX (escuchar primero).
     print("RX_LISTO escuchando el enlace de radio", flush=True)
     try:
-        stats, reassembler = run_receiver(rx, sink, stop=stop, seconds=args.seconds)
+        stats, reassembler = run_receiver(rx, sink, stop=stop, seconds=args.seconds,
+                                          fec=fec, reorder=reorder)
     finally:
         sink.close()
-        counters = link_counters(rx)
+        counters = link_counters(rx, fec, reorder)
         rx.close()
     print(stats.summary(counters, reassembler), flush=True)
     if out_dir:

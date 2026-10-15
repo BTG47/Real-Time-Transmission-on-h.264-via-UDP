@@ -22,7 +22,7 @@ from radio.zmq_pdu_transport import NoPeerError
 from synthetic_video_source import SyntheticVideoSource
 from transport.pacer import Pacer
 from transport.transport_factory import get_transport
-from video_sender import run_sender, write_stats
+from video_sender import make_fec_encoder, run_sender, write_stats
 
 
 def make_video_source(kind, seconds=None, out_dir=None):
@@ -72,10 +72,13 @@ def main(argv=None):
     rc = 0
     print(f"TX vídeo: fuente={args.source} transporte={config.TRANSPORT} "
           f"{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}@{config.VIDEO_FPS} "
-          f"{config.VIDEO_BITRATE_KBPS} kbps, aire {args.air_bps / 1e3:.0f} kbps", flush=True)
+          f"{config.VIDEO_BITRATE_KBPS} kbps, aire {args.air_bps / 1e3:.0f} kbps, "
+          f"FEC de paquetes {config.VIDEO_FEC_K}+{config.VIDEO_FEC_M}", flush=True)
     try:
         source = make_video_source(args.source, args.seconds, args.out)
-        stats = run_sender(source, transport, pacer=pacer, stop=stop, seconds=args.seconds)
+        fec = make_fec_encoder() if config.TRANSPORT == "radio" else None
+        stats = run_sender(source, transport, pacer=pacer, stop=stop, seconds=args.seconds,
+                           fec=fec)
     except NoPeerError as error:
         # El PUSH de ZMQ se queda esperando si nadie conectó al PULL (el flowgraph de TX).
         print(f"\n{error}", file=sys.stderr)
@@ -94,7 +97,8 @@ def main(argv=None):
         print(stats.summary(scheduler, pacer), flush=True)
         if args.out:
             write_stats(Path(args.out) / "tx_stats.json", stats, scheduler, pacer,
-                        extra={"source": args.source, "width": config.VIDEO_WIDTH,
+                        extra={"source": args.source, "fec_k": config.VIDEO_FEC_K,
+                               "fec_m": config.VIDEO_FEC_M, "width": config.VIDEO_WIDTH,
                                "height": config.VIDEO_HEIGHT, "fps": config.VIDEO_FPS,
                                "bitrate_kbps": config.VIDEO_BITRATE_KBPS})
     return rc
