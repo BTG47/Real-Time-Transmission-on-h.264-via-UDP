@@ -20,8 +20,8 @@ NALU processing (`packets/`), transport abstraction (`transport/`), radio path
 |---|---|---|
 | Camera `/dev/video0` (v4l2) | Raw video source | `VERIFIED` ffmpeg_video_source.py:8-10 |
 | **ffmpeg** binary (subprocess) | Encodes H.264 (libx264, ultrafast, zerolatency) to a pipe | `VERIFIED` ffmpeg_video_source.py:7-16 |
-| **GNU Radio runtime** 3.10+ | Runs the flowgraphs (not installed here) | `VERIFIED` README_FLOWGRAPHS.md:41-47; `import gnuradio` fails in this environment |
-| **BladeRF / HackRF (SDR)** | RF interface | `PLAN_ONLY` / `UNPROVEN` (described only by `.grc`) |
+| **GNU Radio runtime** 3.10+ | Runs the flowgraphs | `VERIFIED` README_FLOWGRAPHS.md:143-154; installed (3.10.12.0) in the `radio` env, compiles all four `.grc` |
+| **BladeRF / HackRF (SDR)** | RF interface, selected per-endpoint by `config.TX_MODE`/`RX_MODE` | `PLAN_ONLY` / `UNPROVEN` (no hardware in this environment) |
 | **ffplay** (subprocess) | Plays the received H.264 | `VERIFIED` reciever_nalu.py:13-20, radio/zmq_pdu_receiver.py:57-60 |
 | **UDP network** (loopback) | Legacy path medium | `VERIFIED` config.py:11-12, reciever_nalu.py:22-24 |
 
@@ -37,7 +37,7 @@ while the camera and the screen/terminal are external actors.
 | UDP receiver | `reciever_nalu.py` | UDP socket → parse datagram → `Reassembler` → ffplay | `VERIFIED` reciever_nalu.py:22-81 |
 | Radio receiver | `radio/reciever_radio.py` | `main()` of `zmq_pdu_receiver`: PULL → PMT → datagram → reassembler → ffplay | `VERIFIED` radio/reciever_radio.py:1-4, radio/zmq_pdu_receiver.py:56-84 |
 | GNU Radio TX flowgraph | `radio/flowgraphs/tx_bladerf.grc` | ZMQ → PDU → GMSK → BladeRF (**reference** artifact) | `VERIFIED` tx_bladerf.grc:56-160 |
-| GNU Radio RX flowgraph | `radio/flowgraphs/rx_hackrf.grc` | HackRF → GMSK → PDU → ZMQ (**reference** artifact) | `VERIFIED` rx_hackrf.grc:56-184 |
+| GNU Radio RX flowgraph | `radio/flowgraphs/rx_hackrf.grc` | HackRF → GMSK → correlate → repack → PDU → ZMQ (**reference** artifact) | `VERIFIED` rx_hackrf.grc:55-204 |
 
 A single Python runtime hosts the sender and both receivers; they do not share a
 process (each is an independent interpreter) `VERIFIED` (separate entry points).
@@ -127,7 +127,7 @@ Radio TX: `capture.py:54` → `ZMQPduTransport.send_packet`
 1. `build_datagram(packet)` → same 24 B + payload datagram (wire intact).
 2. `encode_u8vector_pdu(datagram)` → serialized **PMT/PDU**
    `pmt::serialize_str(cons(dict, u8vector))` `VERIFIED` radio/pmt_codec.py:13-15,
-   README_FLOWGRAPHS.md:59-70. Byte prefix `07 06 0a 00 <len:u32 BE> 01 00`
+   README_FLOWGRAPHS.md:163-175. Byte prefix `07 06 0a 00 <len:u32 BE> 01 00`
    + payload `VERIFIED` test/test_pmt_codec.py:5-12.
 3. Sends over a **ZMQ PUSH socket that binds** `tcp://127.0.0.1:5555`
    `VERIFIED` radio/config_radio.py:1-3, radio/zmq_pdu_transport.py:19-23.
@@ -145,7 +145,7 @@ entry point `VERIFIED`.
 | Port | Who binds | Who connects | `VERIFIED` |
 |---|---|---|---|
 | 5555 (TX) | Python `ZMQPduTransport` (PUSH) config_radio.py:3 | flowgraph `tx_bladerf.grc` (ZMQ PULL, mode=connect) tx_bladerf.grc:70-72 | yes |
-| 5556 (RX) | flowgraph `rx_hackrf.grc` (ZMQ PUSH, mode=bind) rx_hackrf.grc:154-157 | Python `ZMQPduReceiver` (PULL) config_radio.py:4 | yes |
+| 5556 (RX) | flowgraph `rx_hackrf.grc` (ZMQ PUSH, mode=bind) rx_hackrf.grc:186-204 | Python `ZMQPduReceiver` (PULL) config_radio.py:4 | yes |
 
 ### GNU Radio as an external subsystem
 
@@ -168,8 +168,8 @@ osmosdr source (hackrf, complex, 20e6, 2.45 GHz)            :56-85
 
 The RF link (2.45 GHz / 20 Msps GMSK between BladeRF and HackRF) is only
 described by these reference artifacts and a manual checklist `UNPROVEN`
-README_FLOWGRAPHS.md:72-81. The `.grc` files pass a **well-formed XML** test
-(`VERIFIED` test/test_flowgraphs.py:6-11), but that does not prove the RF link
+README_FLOWGRAPHS.md:176-195. The `.grc` files pass a **well-formed XML** test
+(`VERIFIED` test/test_flowgraphs.py — XML, block presence, params vs `config.RADIO_PARAMS`, ZMQ roles; all four compile with grcc 3.10.12.0), but that does not prove the RF link
 (`UNPROVEN`).
 
 ## 7. Configuration and working-tree divergence
@@ -217,7 +217,7 @@ you must set `"udp"` again.
 ## 10. Open questions
 
 1. Does TX PUSH (bind 5555) + flowgraph PULL (connect) start in the right order
-   on real hardware? README_FLOWGRAPHS.md:52-57 give a suggested order
+   on real hardware? README_FLOWGRAPHS.md:155-162 give a suggested order
    (bind before connect) `VERIFIED` as repo text; actual hardware startup
    `UNPROVEN`.
 2. Does the H.264 payload actually survive GMSK without desync at 20 Msps? Only
@@ -233,10 +233,11 @@ you must set `"udp"` again.
 
 - Full suite: **42 tests, OK** (`python3 -m unittest discover -s test`),
   including PMT round-trip, ZMQ inproc TX→RX→Reassembler loopback
-  (test_zmq_loopback_integration.py:19-51) and well-formed `.grc` XML —
-  `VERIFIED` (executed, pyzmq 27.2).
-- GNU Radio **not installed** in this environment (`import gnuradio` raises
-  ImportError) → flowgraphs validated only as XML `UNPROVEN` for runtime.
+  (test_zmq_loopback_integration.py:19-51) and `.grc` structure/parameters —
+  `VERIFIED` (executed, pyzmq 27.2). Suite is now **159 tests, OK**.
+- GNU Radio **is** installed in the `radio` conda env (3.10.12.0) since 2026-10-05:
+  `grcc` compiles all four flowgraphs, but running them needs hardware, so runtime
+  block behavior stays `UNPROVEN`.
 - `requirements-radio.txt` = `pyzmq>=25.0` `VERIFIED`.
 
 ## Diagrams

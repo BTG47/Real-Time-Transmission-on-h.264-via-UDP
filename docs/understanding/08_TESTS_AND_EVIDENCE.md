@@ -17,9 +17,27 @@ Ran 42 tests in 0.075s
 OK
 ```
 
-- **Result:** all 42 tests pass.
-- **Skips:** none (the ZMQ loopback tests ran because pyzmq is installed; they
-  are `skipUnless(HAVE_ZMQ)` and would skip where pyzmq is absent).
+> **Actualizado (2026-10-05).** La suite creció al agregar el soporte de radios:
+> `TX_MODE`/`RX_MODE` + `RADIO_PARAMS` (`radio/radio_modes.py`), los cuatro flowgraphs
+> (`tx_bladerf`, `rx_bladerf`, `tx_hackrf`, `rx_hackrf`), la sincronización
+> `config.py → .grc` (`radio/grc_sync.py`) y el lanzador `radio/run_radio.py`.
+> Estado actual, ejecutado en el entorno `radio` (GNU Radio 3.10.12.0, Python 3.14.7):
+
+```
+$ python -m unittest discover -s test
+Ran 159 tests in 0.738s
+OK
+```
+
+- **Result:** all 159 tests pass.
+- **Still true of the earlier run:** no skips (pyzmq is installed, so the ZMQ
+  loopback tests execute; they are `skipUnless(HAVE_ZMQ)`).
+- **Added test files:** `test_radio_modes.py` (26), `test_flowgraph_sync.py` (21),
+  `test_run_radio.py` (36); `test_flowgraphs.py` was rewritten to be parameterized
+  over the four flowgraphs, and `test_reciever_radio.py` gained the `sys.path`
+  regression test.
+- **Environment caveat:** the 159-test run needs the `radio` conda env only to be
+  *convenient*, not to run the tests — none of them import GNU Radio.
 - **Warnings (cosmetic, non-failing):** two `ResourceWarning: unclosed socket`
   — one from `UdpTransport` created in `test_transport_factory.py:9` (no `close`
   in that test), and one from `test_scheduler.py`'s module-level `UdpTransport()`.
@@ -85,7 +103,7 @@ depend on them (`reciever_nalu.py:63`, `radio/zmq_pdu_receiver.py:52`).
 | `test_roles_bind_connect` | Python TX **binds** (PUSH), Python RX **connects** (PULL) |
 
 → Matches `radio/config_radio.py:1-5` and the flowgraph roles in
-`radio/flowgraphs/README_FLOWGRAPHS.md:34-39`.
+`radio/flowgraphs/README_FLOWGRAPHS.md:90-96`.
 
 ### `test_zmq_pdu_transport.py` — TX adapter behavior
 
@@ -139,10 +157,26 @@ pyzmq 27.2 is installed.
 | Test | Proves |
 |---|---|
 | `test_grc_son_xml_valido` | every `radio/flowgraphs/*.grc` is well-formed XML |
+| `test_tx_usa_bloque_radio_de_su_modo` / `test_rx_...` | each flowgraph contains the radio block of its mode (`bladeRF_*` vs `osmosdr_*`) |
+| `test_hackrf_usa_args_de_osmosdr` / `test_blade_no_usa_args_de_osmosdr` | HackRF passes `args=hackrf=0`; BladeRF passes no device string |
+| `test_params_de_rf_coinciden_con_config` | every RF value in the `.grc` equals `config.RADIO_PARAMS[mode]` |
+| `test_sps_del_flowgraph_deriva_de_la_tasa_de_simbolo` | `samples_per_symbol == sample_rate / SYMBOL_RATE` in all four |
+| `test_tx_usa_la_misma_cadena_dsp` / `test_rx_...` | the DSP chain is identical across the four flowgraphs (only the radio block differs) |
+| `test_el_access_code_del_framing_es_el_que_correlaciona_el_rx` | the 64 access-code bits built by `radio/framing.py` are the ones the RX correlator matches |
+| `test_el_generado_del_tx_no_crea_ningun_header_format` | the generated TX has no `header_format_default` / `protocol_formatter` |
+| `test_framing.py` (21) | header layout (access code + `uint16` length ×2), payload passthrough, empty/1-byte/max payload, oversize rejection |
+| `test_tx_pull_connect_5555` / `test_rx_push_bind_5556` / `test_roles_bind_connect_par` | ZMQ endpoints and the bind/connect role split |
+| `test_conexiones_referencian_bloques_existentes` | no connection references a missing block |
+| `test_flowgraph_sync.py` (21) | `config.py → .grc` patching is idempotent, minimal-diff, and rejects an inconsistent `sps` |
+| `test_run_radio.py` (36) | `--check`/`--tx`/`--rx` argument handling, link validation, compile-only-if-needed, `grcc` errors |
+| `test_radio_modes.py` (26) | mode registry, env overrides, and rejection of `hackrf→hackrf` |
 
-→ This is intentionally the ONLY claim about the flowgraphs that the suite can
-make: GNU Radio is not installed here, so block semantics are unchecked.
-`README_FLOWGRAPHS.md:72-81` lists the manual hardware checklist.
+→ The suite therefore verifies the **structure and parameters** of the flowgraphs,
+not just XML well-formedness. It still does **not** run GNU Radio: block semantics
+at runtime (does `bladeRF_sink` open? does `osmosdr_source` accept the setters grcc
+emits by default?) and the RF link remain unchecked. All four `.grc` do compile with
+`grcc` 3.10.12.0, verified manually outside the suite.
+`README_FLOWGRAPHS.md:176-195` lists the manual hardware checklist.
 
 ### `test_scheduler.py` — pre-existing priority scheduling
 

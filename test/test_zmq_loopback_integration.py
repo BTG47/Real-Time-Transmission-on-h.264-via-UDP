@@ -10,6 +10,7 @@ from packets.packetizer import NALUPacket
 from packets.priority_classifier import Priority
 from packets.reassembler import Reassembler
 from radio.pmt_codec import encode_u8vector_pdu, decode_pdu_data
+from radio.framing import deframe
 from transport.datagram import build_datagram, parse_datagram
 from radio.zmq_pdu_transport import ZMQPduTransport
 from radio.zmq_pdu_receiver import ZMQPduReceiver
@@ -19,7 +20,7 @@ class TestZmqLoopback(unittest.TestCase):
     def test_tx_rx_loopback_inproc(self):
         context = zmq.Context()
         endpoint = "inproc://radiotest"
-        rx = ZMQPduReceiver(endpoint=endpoint, context=context, connect=True, rcvtimeo_ms=1000)
+        rx = ZMQPduReceiver(endpoint=endpoint, context=context, connect=True, rcvtimeo_ms=1000, unframe=deframe)
         tx = ZMQPduTransport(endpoint=endpoint, context=context, bind=True)
 
         packet = NALUPacket(1, 7, 0, 2, 1, Priority.NORMAL, 0, b"XYZ")
@@ -34,7 +35,7 @@ class TestZmqLoopback(unittest.TestCase):
     def test_loopback_reensamblado(self):
         context = zmq.Context()
         endpoint = "inproc://radiotest2"
-        rx = ZMQPduReceiver(endpoint=endpoint, context=context, connect=True, rcvtimeo_ms=1000)
+        rx = ZMQPduReceiver(endpoint=endpoint, context=context, connect=True, rcvtimeo_ms=1000, unframe=deframe)
         tx = ZMQPduTransport(endpoint=endpoint, context=context, bind=True)
         for i, pl in enumerate([b"AA", b"BB"]):
             tx.send_packet(NALUPacket(1 + i, 5, i, 2, 1, Priority.NORMAL, 0, pl))

@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <flow_graph>
-  <timestamp>2026 Sep 17 12:00:00</timestamp>
+  <timestamp>2026 Oct 05 10:06:00</timestamp>
   <block>
     <key>options</key>
     <param>
@@ -17,7 +17,7 @@
     </param>
     <param>
       <key>description</key>
-      <value>Reference RX flowgraph: receives GMSK at 2.45 GHz / 20 Msps with a HackRF via gr-osmosdr, decodes the tagged stream and forwards the PMT PDU (pmt::serialize_str(cons(dict, u8vector))) over ZMQ PUSH bound to tcp://127.0.0.1:5556.</value>
+      <value>RX flowgraph HackRF: recibe GMSK con un HackRF vía gr-osmosdr, quita el DC (x - IIR) y filtra el canal (~1,5 MHz), correlaciona el access code, decodifica el header de la ráfaga (longitud de 16 bits), re-empaqueta los bits del payload y reenvía el PDU PMT (pmt::serialize_str(cons(dict, u8vector))) por ZMQ PUSH con bind en tcp://127.0.0.1:5556. Se selecciona con RX_MODE="hackrf" en config.py.</value>
     </param>
     <param>
       <key>window_size</key>
@@ -49,7 +49,7 @@
     </param>
     <param>
       <key>comment</key>
-      <value>Reference RX for TRANSPORT="radio". Must bind 5556 before python radio/reciever_radio.py connects to it.</value>
+      <value>RX con HackRF (gr-osmosdr, args=hackrf=0) para enlaces blade→hackrf y hackrf→blade. La cadena de demodulación es idéntica a rx_bladerf.grc: solo cambia el bloque de radio. Debe hacer bind en 5556 antes de que arranque python radio/reciever_radio.py. El access code debe coincidir con el del TX.</value>
     </param>
   </block>
   <block>
@@ -59,28 +59,117 @@
       <value>osmosdr_source_0</value>
     </param>
     <param>
+      <key>args</key>
+      <value>hackrf=0</value>
+    </param>
+    <param>
+      <key>nchan</key>
+      <value>1</value>
+    </param>
+    <param>
+      <key>sample_rate</key>
+      <value>80e5</value>
+    </param>
+    <param>
+      <key>freq0</key>
+      <value>2.465e9</value>
+    </param>
+    <param>
+      <key>bw0</key>
+      <value>3.5e6</value>
+    </param>
+    <param>
+      <key>gain0</key>
+      <value>14</value>
+    </param>
+    <param>
+      <key>if_gain0</key>
+      <value>16</value>
+    </param>
+    <param>
+      <key>bb_gain0</key>
+      <value>30</value>
+    </param>
+  </block>
+  <block>
+    <key>single_pole_iir_filter_xx</key>
+    <param>
+      <key>id</key>
+      <value>dc_estimate_0</value>
+    </param>
+    <param>
+      <key>comment</key>
+      <value>Quita el DC del LO (x - IIR(x)). Sustituye a dc_blocker_cc(1024, long), que solo procesaba 1,2x tiempo real a 8 Msps y hacía desbordar a la HackRF (docs/understanding/14). Misma decodificación medida, 22x tiempo real.</value>
+    </param>
+    <param>
       <key>type</key>
       <value>complex</value>
     </param>
     <param>
-      <key>num_channels</key>
+      <key>alpha</key>
+      <value>1.0/16384</value>
+    </param>
+    <param>
+      <key>vlen</key>
+      <value>1</value>
+    </param>
+  </block>
+  <block>
+    <key>blocks_sub_xx</key>
+    <param>
+      <key>id</key>
+      <value>dc_remove_0</value>
+    </param>
+    <param>
+      <key>type</key>
+      <value>complex</value>
+    </param>
+    <param>
+      <key>num_inputs</key>
+      <value>2</value>
+    </param>
+    <param>
+      <key>vlen</key>
+      <value>1</value>
+    </param>
+  </block>
+  <block>
+    <key>low_pass_filter</key>
+    <param>
+      <key>id</key>
+      <value>low_pass_filter_0</value>
+    </param>
+    <param>
+      <key>type</key>
+      <value>fir_filter_ccf</value>
+    </param>
+    <param>
+      <key>decim</key>
       <value>1</value>
     </param>
     <param>
-      <key>args</key>
-      <value>hackrf</value>
+      <key>gain</key>
+      <value>1</value>
     </param>
     <param>
-      <key>sample_rate</key>
-      <value>20e6</value>
+      <key>samp_rate</key>
+      <value>80e5</value>
     </param>
     <param>
-      <key>freq</key>
-      <value>2.45e9</value>
+      <key>cutoff_freq</key>
+      <value>7.5e5</value>
     </param>
     <param>
-      <key>bandwidth</key>
-      <value>20e6</value>
+      <key>width</key>
+      <value>5e5</value>
+    </param>
+    <param>
+      <key>win</key>
+      <value>window.WIN_HAMMING</value>
+    </param>
+    <param>
+      <key>beta</key>
+      <value>6.76</value>
     </param>
   </block>
   <block>
@@ -92,10 +181,6 @@
     <param>
       <key>samples_per_symbol</key>
       <value>8</value>
-    </param>
-    <param>
-      <key>gain</key>
-      <value>1.0</value>
     </param>
     <param>
       <key>gain_mu</key>
@@ -115,7 +200,7 @@
     </param>
     <param>
       <key>verbose</key>
-      <value>0</value>
+      <value>False</value>
     </param>
     <param>
       <key>log</key>
@@ -123,17 +208,67 @@
     </param>
   </block>
   <block>
-    <key>blocks_tagged_stream_to_pdu</key>
+    <key>digital_correlate_access_code_xx_ts</key>
     <param>
       <key>id</key>
-      <value>blocks_tagged_stream_to_pdu_0</value>
+      <value>digital_correlate_access_code_xx_ts_0</value>
     </param>
     <param>
       <key>type</key>
       <value>byte</value>
     </param>
     <param>
+      <key>access_code</key>
+      <value>digital.packet_utils.default_access_code</value>
+    </param>
+    <param>
+      <key>threshold</key>
+      <value>4</value>
+    </param>
+    <param>
+      <key>tagname</key>
+      <value>packet_len</value>
+    </param>
+  </block>
+  <block>
+    <key>blocks_repack_bits_bb</key>
+    <param>
+      <key>id</key>
+      <value>blocks_repack_bits_bb_0</value>
+    </param>
+    <param>
+      <key>k</key>
+      <value>1</value>
+    </param>
+    <param>
+      <key>l</key>
+      <value>8</value>
+    </param>
+    <param>
       <key>len_tag_key</key>
+      <value>packet_len</value>
+    </param>
+    <param>
+      <key>align_output</key>
+      <value>False</value>
+    </param>
+    <param>
+      <key>endianness</key>
+      <value>gr.GR_MSB_FIRST</value>
+    </param>
+  </block>
+  <block>
+    <key>pdu_tagged_stream_to_pdu</key>
+    <param>
+      <key>id</key>
+      <value>pdu_tagged_stream_to_pdu_0</value>
+    </param>
+    <param>
+      <key>type</key>
+      <value>byte</value>
+    </param>
+    <param>
+      <key>tag</key>
       <value>packet_len</value>
     </param>
   </block>
@@ -152,34 +287,62 @@
       <value>100</value>
     </param>
     <param>
-      <key>mode</key>
-      <value>bind</value>
-    </param>
-    <param>
-      <key>pass_tags</key>
-      <value>False</value>
-    </param>
-    <param>
-      <key>hwm</key>
-      <value>-1</value>
+      <key>bind</key>
+      <value>True</value>
     </param>
   </block>
   <connection>
     <source_block_id>osmosdr_source_0</source_block_id>
+    <sink_block_id>dc_remove_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>0</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>osmosdr_source_0</source_block_id>
+    <sink_block_id>dc_estimate_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>0</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>dc_estimate_0</source_block_id>
+    <sink_block_id>dc_remove_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>1</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>dc_remove_0</source_block_id>
+    <sink_block_id>low_pass_filter_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>0</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>low_pass_filter_0</source_block_id>
     <sink_block_id>digital_gmsk_demod_0</sink_block_id>
     <source_key>0</source_key>
     <sink_key>0</sink_key>
   </connection>
   <connection>
     <source_block_id>digital_gmsk_demod_0</source_block_id>
-    <sink_block_id>blocks_tagged_stream_to_pdu_0</sink_block_id>
+    <sink_block_id>digital_correlate_access_code_xx_ts_0</sink_block_id>
     <source_key>0</source_key>
     <sink_key>0</sink_key>
   </connection>
   <connection>
-    <source_block_id>blocks_tagged_stream_to_pdu_0</source_block_id>
+    <source_block_id>digital_correlate_access_code_xx_ts_0</source_block_id>
+    <sink_block_id>blocks_repack_bits_bb_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>0</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>blocks_repack_bits_bb_0</source_block_id>
+    <sink_block_id>pdu_tagged_stream_to_pdu_0</sink_block_id>
+    <source_key>0</source_key>
+    <sink_key>0</sink_key>
+  </connection>
+  <connection>
+    <source_block_id>pdu_tagged_stream_to_pdu_0</source_block_id>
     <sink_block_id>zeromq_push_msg_sink_0</sink_block_id>
-    <source_key>out</source_key>
+    <source_key>pdus</source_key>
     <sink_key>in</sink_key>
   </connection>
 </flow_graph>

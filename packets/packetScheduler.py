@@ -3,6 +3,7 @@
 # supera su capacidad o un grupo lleva demasiado tiempo en ella, se descarta el grupo de
 # NALU más antiguo de esa misma prioridad (eviction FIFO).
 
+import threading
 from collections import deque
 from packets.packetizer import NALUPacket
 from config import SCHEDULER_MAX_ENTRIES_PER_QUEUE, SCHEDULER_MAX_AGE_MS
@@ -10,7 +11,9 @@ from packets.priority_classifier import Priority
 import time
 
 class PacketScheduler():
-    def __init__(self, max_entries=None, max_age_ms=None, now_fn=time.monotonic_ns):
+    # now_fn tiene que medir en el mismo reloj que NALUPacket.timestamp_ns (hora de pared).
+    # Es seguro entre hilos: el lector de vídeo encola y el emisor con pacer desencola.
+    def __init__(self, max_entries=None, max_age_ms=None, now_fn=time.time_ns):
         self.criticalQueue : deque[list[NALUPacket]] = deque() 
         self.highQueue : deque[list[NALUPacket]] = deque()
         self.normalQueue : deque[list[NALUPacket]]= deque()
@@ -21,6 +24,7 @@ class PacketScheduler():
         max_age = max_age_ms if max_age_ms is not None else SCHEDULER_MAX_AGE_MS
         self.max_age_ns = max_age * 1_000_000
         self._now = now_fn
+        self._lock = threading.Lock()
 
         self.dropped = {
             Priority.CRITICAL: 0,
@@ -52,6 +56,10 @@ class PacketScheduler():
     def enqueue(self, packets: list[NALUPacket]):
         if not packets:
             return
+        with self._lock:
+            self._enqueue(packets)
+
+    def _enqueue(self, packets: list[NALUPacket]):
 
         priority = packets[0].priority
         queue = self._queue_for(priority)
@@ -69,6 +77,10 @@ class PacketScheduler():
         queue.append(packets)
 
     def dequeue(self):
+        with self._lock:
+            return self._dequeue()
+
+    def _dequeue(self):
         for queue in (self.criticalQueue, self.highQueue,
                       self.normalQueue, self.lowQueue):
             while queue and self._is_stale(queue[0]):

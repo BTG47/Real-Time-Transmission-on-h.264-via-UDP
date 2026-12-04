@@ -1,5 +1,6 @@
 __pycache__/
 reconstructed2
+reconstructed_rf
 .claude/
 .opencode/
 .superpowers/
@@ -7,3 +8,5 @@ reconstructed2
 opencode.json
 skills-lock.json
 agent/
+send_only_4_bytes/logs/
+logs/

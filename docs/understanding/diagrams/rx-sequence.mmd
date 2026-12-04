@@ -10,8 +10,8 @@ sequenceDiagram
     participant FF as on_nalu / ffplay
     participant WF as write file (reconstructed_rf)
 
-    Note over RXG: osmosdr source (hackrf, 20 Msps, 2.45 GHz) → GMSK Demod sps=8 → Tagged Stream to PDU [rx_hackrf.grc:55-139]
-    RXG->>ZS: PDU (serialized PMT PDU), flowgraph binds tcp://127.0.0.1:5556 [rx_hackrf.grc:140-166]
+    Note over RXG: osmosdr source (args=hackrf=0, 20 Msps, 2.45 GHz) → GMSK Demod sps=8 → Correlate Access Code → Repack Bits 1→8 → Tagged Stream to PDU [rx_hackrf.grc:55-185]
+    RXG->>ZS: PDU (serialized PMT PDU), flowgraph binds tcp://127.0.0.1:5556 [rx_hackrf.grc:186-204]
 
     ZS->>ZR: ZMQ message = frame 37B (PULL connect 5556) [zmq_pdu_receiver.py:21-27]
     ZR->>ZR: recv() with RCVTIMEO=5000 ms [zmq_pdu_receiver.py:27,31]
@@ -33,4 +33,4 @@ sequenceDiagram
 
     ZR->>WF: on_timeout() after 5 s idle [zmq_pdu_receiver.py:70-78]
     WF->>WF: close stdin, terminate ffplay, write every NALU to "reconstructed_rf"
-    Note over RXG,ZS: RF → GMSK demod fidelity is UNPROVEN — manual checklist only [README_FLOWGRAPHS.md:72-81]
+    Note over RXG,ZS: RF → GMSK demod fidelity is UNPROVEN — manual checklist only [README_FLOWGRAPHS.md:176-195]

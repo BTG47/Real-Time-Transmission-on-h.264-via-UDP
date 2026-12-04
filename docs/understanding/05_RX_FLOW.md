@@ -1,7 +1,7 @@
 # 05 — RX Flow: one unit from GNU Radio/ZMQ back to ffplay
 
 Scope: radio path (`radio/reciever_radio.py` → `radio/zmq_pdu_receiver.py`), with the UDP receiver as contrast.
-Evidence legend: `VERIFIED` / `INFERRED` / `UNPROVEN` as in `04_TX_FLOW.md`. The RF half is a reference artifact: hardware checklist `radio/flowgraphs/README_FLOWGRAPHS.md:72-81`, so anything past the ZMQ message boundary is `UNPROVEN`.
+Evidence legend: `VERIFIED` / `INFERRED` / `UNPROVEN` as in `04_TX_FLOW.md`. The RF half is a reference artifact: hardware checklist `radio/flowgraphs/README_FLOWGRAPHS.md:176-195`, so anything past the ZMQ message boundary is `UNPROVEN`.
 
 The reverse example of 04/06 is used throughout:
 
@@ -13,18 +13,18 @@ frame (37 B) = 07 06 0a 00 00 00 00 1b 01 00 + datagram(27 B)
 
 INPUT: RF at 2.45 GHz / 20 Msps (assumed GMSK, matching TX) `UNPROVEN`.
 PROCESS (reference XML):
-1. `osmosdr_source`, `type=complex`, `args=hackrf`, `sample_rate=20e6`, `freq=2.45e9`, `bandwidth=20e6` (`rx_hackrf.grc:55-85`).
+1. `osmosdr_source`, `type=complex`, `args=hackrf=0`, `sample_rate=20e6`, `freq0=2.45e9`, `bw0=20e6`, `gain0=40` (`rx_hackrf.grc:55-85`).
 2. `digital.gmsk_demod`, `samples_per_symbol=8` (`:86-124`).
 3. `blocks.tagged_stream_to_pdu`, Type `byte`, Len Tag Key `packet_len` (`:125-139`).
 4. `zeromq_push_msg_sink`, address `tcp://127.0.0.1:5556`, **mode=bind**, timeout 100 (`:140-166`); connections `:167-184`.
 OUTPUT: serialized PMT PDU pushed on 5556.
-Evidence: block graph `VERIFIED` as XML (only well-formedness tested, `test/test_flowgraphs.py:6-10`); demodulation correctness `UNPROVEN`.
+Evidence: block graph and params `VERIFIED` (`test/test_flowgraphs.py`, four flowgraphs); demodulation correctness `UNPROVEN`.
 
 ## Stage 2 — ZMQ handoff: PUSH 5556 → PULL connect
 
 INPUT: the 37-byte frame in the flowgraph's PUSH sink.
 PROCESS: the Python receiver creates a `zmq.PULL` socket and **connects** to `ZMQ_RX_ENDPOINT` because `ZMQ_RX_CONNECT = True` (`radio/zmq_pdu_receiver.py:21-27`, `radio/config_radio.py:2,4`), then sets `zmq.RCVTIMEO = ZMQ_RCVTIMEO_MS = 5000` (`zmq_pdu_receiver.py:27`, `config_radio.py:5`).
-OUTPUT: frames delivered to `recv()`; role split documented at `README_FLOWGRAPHS.md:36-39` (flowgraph binds, Python connects). `VERIFIED` from code + grc; live 5556 traffic `UNPROVEN`.
+OUTPUT: frames delivered to `recv()`; role split documented at `README_FLOWGRAPHS.md:90-96` (flowgraph binds, Python connects). `VERIFIED` from code + grc; live 5556 traffic `UNPROVEN`.
 
 ## Stage 3 — `recv_timeout`
 
@@ -103,13 +103,13 @@ Entry point: `radio/reciever_radio.py:1-4` just calls `main()`.
 ### M1 — `rx_hackrf.grc`
 1. **Why:** receive/demodulate the TX signal and republish bytes over ZMQ.
 2. **Problem:** RF → PMT PDU bridge for the Python app.
-3. **Who calls it:** GRC/grcc manual start (`README_FLOWGRAPHS.md:55`).
-4. **Calls:** osmosdr, GMSK demod, tagged-stream→PDU, ZMQ PUSH sink (`rx_hackrf.grc:55-166`).
+3. **Who calls it:** GRC/grcc manual start (`README_FLOWGRAPHS.md:157`).
+4. **Calls:** osmosdr, GMSK demod, correlate access code, repack bits, tagged-stream→PDU, ZMQ PUSH sink (`rx_hackrf.grc:55-204`).
 5. **Receives:** complex IQ (external, `UNPROVEN`).
 6. **Returns:** n/a; emits PDUs on 5556 (bind).
 7. **State:** XML params (20 Msps, 2.45 GHz, sps 8).
 8. **Assumptions:** TX parameters match (sps 8, same center freq); gr-osmosdr installed.
-9. **Fails:** missing hardware/blocks (unknown); only XML well-formedness tested.
+9. **Fails:** missing hardware/blocks (unknown); the suite checks structure and parameters, never instantiates the blocks.
 10. **Example:** Stage 1.
 11. **E2E:** RF entry of RX.
 12. **Delta:** new (baseline had no SDR). Structure `VERIFIED`, behavior `UNPROVEN`.

@@ -52,7 +52,7 @@ frame = 07 06 | 0a 00 | <len>u32BE | 01 00 | datagram
 
 - Prefix = **10 bytes**: `07 06 0a 00 <len BE u32> 01 00`.
 - `total frame = 10 + datagram_len`; length field = `len(datagram)` (excludes the prefix itself).
-- Byte semantics `VERIFIED` from `_parse`: `07`=PST_PAIR, `06`=PST_NULL (car = nil meta — **not** a `PST_DICT 0x09` object), `0a`=PST_UNIFORM_VECTOR, `00`=UVI_U8, then u32-BE length, `npad=0x01`, one pad byte `00`, then payload (`pmt_codec.py:3-6,44-59`). The README's `cons(dict, u8vector)` wording (`README_FLOWGRAPHS.md:61-70`) is looser than the bytes; code wins.
+- Byte semantics `VERIFIED` from `_parse`: `07`=PST_PAIR, `06`=PST_NULL (car = nil meta — **not** a `PST_DICT 0x09` object), `0a`=PST_UNIFORM_VECTOR, `00`=UVI_U8, then u32-BE length, `npad=0x01`, one pad byte `00`, then payload (`pmt_codec.py:3-6,44-59`). The README's `cons(dict, u8vector)` wording (`README_FLOWGRAPHS.md:163-175`) is looser than the bytes; code wins.
 - Roundtrips and boundaries tested: empty payload → exactly the 10-byte prefix (`test_pmt_codec.py:5-7`), 1200-byte payload → prefix `07060a00000004b00100` + 1200 = 1210 (`:9-12`), arbitrary roundtrip (`:14-16`).
 
 ### Hexdump — the 27-byte example (frame = 37 bytes) `VERIFIED`
@@ -84,16 +84,37 @@ One-line form:
 07060a000000001b0100000000010000000100000001050100000000000000000003010203   # 37 B
 ```
 
-Evidence: prefix/length math (`test_pmt_codec.py`), `send_packet` returns 27 while the sent frame is `encode_u8vector_pdu(build_datagram(packet))` (`test_zmq_pdu_transport.py:41-43`), header bytes (`test_datagram.py:13-17`).
+Evidence: prefix/length math (`test_pmt_codec.py`), `send_packet` returns 27 while the sent PDU is `encode_u8vector_pdu(build_frame(build_datagram(packet)))` (`test_zmq_pdu_transport.py`), header bytes (`test_datagram.py:13-17`).
+
+## 3b. RF framing layer (added by S2)
+
+The datagram above is *not* what goes on air. `radio/framing.py` wraps it before
+the PDU is serialized, because GNU Radio 3.10.12's
+`digital_protocol_formatter_bb` only emits the header and drops the payload while
+`tagged_stream_block` consumes the whole PDU:
+
+```
+ac dd a4 e2 f2 8c 20 fc   00 1b 00 1b   <27-byte datagram>
+└──── access code 64 b ──┘ └len x2 (u16) ┘
+```
+
+- 12 bytes of overhead; `payload` is the datagram from §3 verbatim.
+- The access code is `digital.packet_utils.default_access_code` (the same one the
+  RX correlator matches) — `VERIFIED` by `test_framing.py` and by a GNU Radio
+  loopback that recovers the payload byte-exact (`radio/loopback_dsp.py`).
+- `strip_frame_header()` is the Python inverse, used by the ZMQ loopback tests to
+  model what the RX correlator + `repack_bits` do in hardware.
+- Length fields are 16-bit, so the payload cap is 65535 B; 1177 B datagrams are
+  unaffected.
 
 ## 4. GNU Radio side: what consumes it
 
-- The flowgraph's `ZMQ PULL Message Source` receives the serialized PMT on `tcp://127.0.0.1:5555` in **connect** mode (`tx_bladerf.grc:55-81`); `capture.py`/`ZMQPduTransport` is the **bind** side (`zmq_pdu_transport.py:20-21`, `config_radio.py:1,3`) — roles documented at `README_FLOWGRAPHS.md:36-37`.
-- Intended compatibility contract: `pmt::serialize_str(cons(dict, u8vector))` (`README_FLOWGRAPHS.md:59-70`, flowgraph description `tx_bladerf.grc:20`). What the Python side actually emits is `cons(nil, u8vector)` (§3) — same PDU *shape* (pair with u8vector cdr), car differs from the README's wording.
+- The flowgraph's `ZMQ PULL Message Source` receives the serialized PMT on `tcp://127.0.0.1:5555` in **connect** mode (`tx_bladerf.grc:55-81`); `capture.py`/`ZMQPduTransport` is the **bind** side (`zmq_pdu_transport.py:20-21`, `config_radio.py:1,3`) — roles documented at `README_FLOWGRAPHS.md:90-96`.
+- Intended compatibility contract: `pmt::serialize_str(cons(dict, u8vector))` (`README_FLOWGRAPHS.md:163-175`, flowgraph description `tx_bladerf.grc:20`). What the Python side actually emits is `cons(nil, u8vector)` (§3) — same PDU *shape* (pair with u8vector cdr), car differs from the README's wording.
 - `blks2.pdu_to_tagged_stream` (Type `byte`, Len Tag Key `packet_len`) turns the PDU into a byte stream tagged with its length (`tx_bladerf.grc:82-96`); `digital.gmsk_mod` modulates (`:97-123`); the `bladerf_sink` transmits (`:124-142`).
 - **The flowgraph never parses `VideoHeader`**: the datagram travels opaquely from ZMQ message to RF bytes (`INFERRED` from the absence of any parsing block in `tx_bladerf.grc`; block list `VERIFIED`).
-- Acceptance of *our exact bytes* by GNU Radio's ZMQ/PDU blocks, and everything after GMSK, is **`UNPROVEN`** — the only evidence is the manual checklist `radio/flowgraphs/README_FLOWGRAPHS.md:72-81`; tests only assert XML well-formedness (`test/test_flowgraphs.py:6-10`).
-- RX mirror: `blocks.tagged_stream_to_pdu` → `ZMQ PUSH Message Sink` bind 5556 (`rx_hackrf.grc:125-166`), consumed by `decode_pdu_data` (§3 encoder run in reverse, `pmt_codec.py:72-81`).
+- Acceptance of *our exact bytes* by GNU Radio's ZMQ/PDU blocks, and everything after GMSK, is **`UNPROVEN`** — the only evidence is the manual checklist `radio/flowgraphs/README_FLOWGRAPHS.md:176-195`; the suite checks flowgraph structure/parameters but never feeds our bytes to GNU Radio (`test/test_flowgraphs.py`).
+- RX mirror: `blocks.tagged_stream_to_pdu` → `ZMQ PUSH Message Sink` bind 5556 (`rx_hackrf.grc:171-204`), consumed by `decode_pdu_data` (§3 encoder run in reverse, `pmt_codec.py:72-81`).
 
 ## 5. ASCII box diagrams
 
@@ -135,7 +156,7 @@ UDP DATAGRAM = the datagram alone (no prefix), sent via sendto (udp_transport.py
 | 10 | Length field counts only the datagram | = `len(datagram)`, excludes prefix | `pmt_codec.py:14`; empty payload → exactly the 10-B prefix `test_pmt_codec.py:5-7` | `VERIFIED` |
 | 11 | Max datagram (1176 payload) → frame | 1210 = 10 + 1200 | `test_pmt_codec.py:9-12` | `VERIFIED` |
 | 12 | Example one-line frame hex | `07060a000000001b01 00 …03010203`, 74 hex chars | rows 1,7–9; hexdump §3 | `VERIFIED` |
-| 13 | PDU car is `PST_NULL` (nil), not a dict | `06` | `pmt_codec.py:3-6,50-59` (code wins over `README_FLOWGRAPHS.md:61-70`) | `VERIFIED` |
+| 13 | PDU car is `PST_NULL` (nil), not a dict | `06` | `pmt_codec.py:3-6,50-59` (code wins over `README_FLOWGRAPHS.md:163-175`) | `VERIFIED` |
 | 14 | Flowgraph never parses `VideoHeader` | opaquely passes bytes | no header-parsing block in `tx_bladerf.grc:55-142` | `INFERRED` |
-| 15 | GNU Radio accepts these exact PDU bytes end-to-end | n/a | manual checklist only `README_FLOWGRAPHS.md:72-81`; tests assert XML only `test_flowgraphs.py:6-10` | `UNPROVEN` |
+| 15 | GNU Radio accepts these exact PDU bytes end-to-end | n/a | manual checklist only `README_FLOWGRAPHS.md:176-195`; tests check structure only, never GNU Radio accepting the bytes `test_flowgraphs.py` | `UNPROVEN` |
 | 16 | RX decode is the exact reverse | 10-B prefix stripped, datagram returned | `pmt_codec.py:72-81`; roundtrip `test_pmt_codec.py:14-16`; loopback `test_zmq_loopback_integration.py:19-32` | `VERIFIED` |

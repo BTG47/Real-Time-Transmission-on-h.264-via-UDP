@@ -1,1 +1,2 @@
 pyzmq>=25.0
+reedsolo>=1.7

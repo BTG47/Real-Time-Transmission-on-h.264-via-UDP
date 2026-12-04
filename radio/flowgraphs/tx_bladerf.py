@@ -6,10 +6,9 @@
 #
 # GNU Radio Python Flow Graph
 # Title: BladeRF TX over ZMQ PDU (H.264 via GNU Radio)
-# Description: Reference TX flowgraph: receives an H.264 PMT PDU (pmt::serialize_str(cons(dict, u8vector))) over ZMQ PULL on tcp://127.0.0.1:5555, wraps it in burst format (access code + 16-bit length header), applies GMSK (8 sps, bt 0.3) and transmits with a BladeRF at 2.45 GHz / 20 Msps.
+# Description: Reference TX flowgraph: receives an H.264 PMT PDU (pmt::serialize_str(cons(dict, u8vector))) over ZMQ PULL on tcp://127.0.0.1:5555, feeds the framed PDU (built in radio/framing.py) to an idle-fill block that keeps the transmitter continuous (frames or 0101 idle bits), applies GMSK (8 sps, bt 0.3) and transmits with a BladeRF at 2.45 GHz / 20 Msps.
 # GNU Radio version: 3.10.12.0
 
-from gnuradio import blocks
 from gnuradio import digital
 from gnuradio import gr
 from gnuradio.filter import firdes
@@ -19,11 +18,11 @@ import signal
 from argparse import ArgumentParser
 from gnuradio.eng_arg import eng_float, intx
 from gnuradio import eng_notation
-from gnuradio import gr, pdu
 from gnuradio import zeromq
 import bladeRF
 import time
 import threading
+import tx_bladerf_idle_fill_0 as idle_fill_0  # embedded python block
 
 
 
@@ -35,24 +34,18 @@ class tx_bladerf(gr.top_block):
         self.flowgraph_started = threading.Event()
 
         ##################################################
-        # Variables
-        ##################################################
-        self.hdr_format = hdr_format = digital.header_format_default(digital.packet_utils.default_access_code,0, 1)
-
-        ##################################################
         # Blocks
         ##################################################
 
         self.zeromq_pull_msg_source_0 = zeromq.pull_msg_source('tcp://127.0.0.1:5555', 100, False)
-        self.pdu_pdu_to_tagged_stream_0 = pdu.pdu_to_tagged_stream(gr.types.byte_t, 'packet_len')
-        self.digital_protocol_formatter_bb_0 = digital.protocol_formatter_bb(hdr_format, 'packet_len')
+        self.idle_fill_0 = idle_fill_0.blk(max_queue=32)
+        self.idle_fill_0.set_max_output_buffer(4096)
         self.digital_gmsk_mod_0 = digital.gmsk_mod(
             samples_per_symbol=8,
             bt=0.3,
             verbose=False,
             log=False,
-            do_unpack=True)
-        self.blocks_tagged_stream_mux_0 = blocks.tagged_stream_mux(gr.sizeof_char*1, 'packet_len', 0)
+            do_unpack=False)
         self.bladeRF_sink_0 = bladeRF.sink(
             args="numchan=" + str(1)
                  + ",metadata=" + 'False'
@@ -65,7 +58,7 @@ class tx_bladerf(gr.top_block):
                  + ",use_ref_clk=" + 'False'
                  + ",ref_clk=" + str(int(10e6))
                  + ",buflen=" + str(int(4096))
-                 + ",buffers=" + str(int(512))
+                 + ",buffers=" + str(int(32))
                  + ",in_clk=" + 'ONBOARD'
                  + ",out_clk=" + str(False)
                  + ",use_dac=" + 'False'
@@ -87,30 +80,20 @@ class tx_bladerf(gr.top_block):
 
 
         )
-        self.bladeRF_sink_0.set_sample_rate(20e6)
-        self.bladeRF_sink_0.set_center_freq(2.45e9,0)
+        self.bladeRF_sink_0.set_sample_rate(80e5)
+        self.bladeRF_sink_0.set_center_freq(2.465e9,0)
         self.bladeRF_sink_0.set_bandwidth(20e6,0)
-        self.bladeRF_sink_0.set_gain(40, 0)
+        self.bladeRF_sink_0.set_gain(66, 0)
         self.bladeRF_sink_0.set_if_gain(20, 0)
 
 
         ##################################################
         # Connections
         ##################################################
-        self.msg_connect((self.zeromq_pull_msg_source_0, 'out'), (self.pdu_pdu_to_tagged_stream_0, 'pdus'))
-        self.connect((self.blocks_tagged_stream_mux_0, 0), (self.digital_gmsk_mod_0, 0))
+        self.msg_connect((self.zeromq_pull_msg_source_0, 'out'), (self.idle_fill_0, 'pdus'))
         self.connect((self.digital_gmsk_mod_0, 0), (self.bladeRF_sink_0, 0))
-        self.connect((self.digital_protocol_formatter_bb_0, 0), (self.blocks_tagged_stream_mux_0, 0))
-        self.connect((self.pdu_pdu_to_tagged_stream_0, 0), (self.blocks_tagged_stream_mux_0, 1))
-        self.connect((self.pdu_pdu_to_tagged_stream_0, 0), (self.digital_protocol_formatter_bb_0, 0))
+        self.connect((self.idle_fill_0, 0), (self.digital_gmsk_mod_0, 0))
 
-
-    def get_hdr_format(self):
-        return self.hdr_format
-
-    def set_hdr_format(self, hdr_format):
-        self.hdr_format = hdr_format
-        self.digital_protocol_formatter_bb_0.set_header_format(self.hdr_format)
 
 
 
